@@ -22,17 +22,48 @@ export type TbankApiResponse = {
   Amount?: number;
 };
 
+function formatTbankFetchError(
+  method: string,
+  url: string,
+  error: unknown,
+): string {
+  const err = error instanceof Error ? error : new Error(String(error));
+  const cause =
+    err.cause instanceof Error
+      ? err.cause.message
+      : typeof err.cause === "string"
+        ? err.cause
+        : undefined;
+  console.error("[tbank] request failed", {
+    method,
+    url,
+    message: err.message,
+    cause,
+  });
+  if (err.message === "fetch failed") {
+    return cause
+      ? `Не удалось связаться с Т-Банком: ${cause}`
+      : "Не удалось связаться с Т-Банком. Проверьте исходящий HTTPS с сервера на securepay.tinkoff.ru";
+  }
+  return err.message || `Ошибка запроса ${method}`;
+}
+
 export async function postTbankApi(
   method: string,
   body: Record<string, unknown>,
   baseUrl: string,
 ): Promise<TbankApiResponse> {
   const url = `${baseUrl}/${method}`;
-  const res = await getFetch()(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  let res: Response;
+  try {
+    res = await getFetch()(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  } catch (error) {
+    throw new Error(formatTbankFetchError(method, url, error));
+  }
   let json: TbankApiResponse;
   try {
     json = (await res.json()) as TbankApiResponse;

@@ -25,10 +25,23 @@ ARG GIT_COMMIT=unknown
 
 WORKDIR /app
 
+# Т-Банк / securepay.tinkoff.ru: TLS на Russian Trusted CA (не в дефолтном Mozilla bundle).
+# Сертификаты: https://www.gosuslugi.ru/crt — обновляйте при ротации НУЦ.
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends ca-certificates curl \
+  && curl -fsSL -o /usr/local/share/ca-certificates/russian_trusted_root_ca.crt \
+    https://gu-st.ru/content/lending/russian_trusted_root_ca_pem.crt \
+  && curl -fsSL -o /usr/local/share/ca-certificates/russian_trusted_sub_ca.crt \
+    https://gu-st.ru/content/lending/russian_trusted_sub_ca_pem.crt \
+  && update-ca-certificates \
+  && apt-get purge -y curl \
+  && rm -rf /var/lib/apt/lists/*
+
 ENV GIT_COMMIT=${GIT_COMMIT}
 ENV NODE_ENV=production
 ENV HOSTNAME=0.0.0.0
 ENV PORT=3000
+ENV NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt
 
 # Next.js standalone (traced server + minimal node_modules)
 COPY --from=builder /app/.next/standalone ./

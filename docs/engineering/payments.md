@@ -74,6 +74,8 @@ Headers: `Authorization: Bearer $PAYMENT_WEBHOOK_SECRET` или `X-Payment-Webho
 - `TBANK_TAXATION`, `TBANK_VAT`, `TBANK_PAYMENT_METHOD` (например `full_prepayment`), `TBANK_PAYMENT_OBJECT` (`service`), `TBANK_MEASUREMENT_UNIT`
 - `BETTER_AUTH_URL` — публичный https (Success/Fail/Notification URL)
 
+Production-образ: доверие к **Russian Trusted CA** (Минцифры) для `securepay.tinkoff.ru` — см. [`.deploy/Dockerfile`](../.deploy/Dockerfile).
+
 Поведение без доработки кода (осознанно):
 
 - `PARTIAL_REFUNDED` — только `metadata.tbankStatus`, запись остаётся `paid`.

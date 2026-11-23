@@ -42,6 +42,18 @@ Mini App URL в BotFather — публичный `https://<OVAL_DOMAIN>/feed` (�
 
 На сервере один раз: `docker login ghcr.io` (read packages), если образ приватный.
 
+Для `PAYMENT_PROVIDER=tbank` контейнеру `oval` нужен **исходящий HTTPS** на `securepay.tinkoff.ru` (API `Init`). Цепочка — **Russian Trusted CA** (Минцифры); в образе они ставятся в [Dockerfile](Dockerfile) через `update-ca-certificates`. При ротации НУЦ обновите PEM с [gosuslugi.ru/crt](https://www.gosuslugi.ru/crt) и пересоберите образ.
+
+Проверка внутри контейнера:
+
+```bash
+docker compose exec oval curl -sfI --max-time 15 https://securepay.tinkoff.ru/v2/
+# или
+docker compose exec oval sh -c 'node -e "fetch(\"https://securepay.tinkoff.ru/v2/\").then(r=>console.log(r.status)).catch(e=>console.error(e))"'
+```
+
+Локально на macOS при `SSL certificate problem: self-signed certificate in certificate chain` установите те же корневые сертификаты в связку ключей (пакет с gosuslugi.ru/crt) — иначе `curl` и dev-сборки без доверия к НУЦ тоже не достучатся до API.
+
 ## Подготовка сервера (чеклист)
 
 1. **Пользователь и каталог** — пользователь `oval`, каталог `SSH_PATH`, ключ деплоя, Docker с плагином **Compose V2** (`docker compose`, не отдельный `docker-compose`).
