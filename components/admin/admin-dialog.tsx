@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { createPortal } from "react-dom";
+import { createPortal, useFormStatus } from "react-dom";
 
 type Props = {
   title: string;
@@ -97,6 +97,26 @@ export function AdminDialog({
   );
 }
 
+function DialogSubmitButton({
+  submitLabel,
+  submitClassName,
+}: {
+  submitLabel: ReactNode;
+  submitClassName: string;
+}) {
+  const { pending } = useFormStatus();
+  return (
+    <button
+      type="submit"
+      className={`${submitClassName}${pending ? " nl-button--pending" : ""}`}
+      disabled={pending}
+      aria-busy={pending}
+    >
+      {pending ? "Отправляем…" : submitLabel}
+    </button>
+  );
+}
+
 export function DialogActions({
   onCancel,
   submitLabel,
@@ -115,8 +135,39 @@ export function DialogActions({
       >
         Отмена
       </button>
-      <button type="submit" className={submitClassName}>
-        {submitLabel}
+      <DialogSubmitButton
+        submitLabel={submitLabel}
+        submitClassName={submitClassName}
+      />
+    </div>
+  );
+}
+
+/** Кнопки «Наличными» / «Переводом» в диалоге оплаты (одна отправка формы). */
+export function MarkPaidMethodButtons() {
+  const { pending } = useFormStatus();
+  const pendingClass = pending ? " nl-button--pending" : "";
+  return (
+    <div className="nl-mark-paid__methods">
+      <button
+        type="submit"
+        name="method"
+        value="cash"
+        disabled={pending}
+        aria-busy={pending}
+        className={`nl-button nl-button--primary nl-mark-paid__method${pendingClass}`}
+      >
+        {pending ? "Сохраняем…" : "Наличными"}
+      </button>
+      <button
+        type="submit"
+        name="method"
+        value="bank_transfer"
+        disabled={pending}
+        aria-busy={pending}
+        className={`nl-button nl-button--primary nl-mark-paid__method${pendingClass}`}
+      >
+        {pending ? "Сохраняем…" : "Переводом"}
       </button>
     </div>
   );

@@ -18,6 +18,11 @@ The button is the confirmation.
 
 Reference: `components/cabinet/profile-form.tsx`. A pending label alone is enough when the next screen is the result (`components/nl/feed-register-button.tsx`, `components/admin/publication-editor.tsx`).
 
+## Without `confirm()`
+
+- **Form submit** inside `<form action={...}>`: `useFormStatus()` on the submit control (`DialogActions`, `MarkPaidMethodButtons`, `ConfirmSubmitButton`) — `disabled`, `aria-busy`, pending label.
+- **Standalone button + server action** (no form): `useSingleFlight()` from `lib/react/use-single-flight.ts` — second click while `await` is ignored; keep disabled while polling (`checkout-panel` after opening the bank URL).
+
 ## Redirect after the action
 
 Admin saves that leave the form use `?done=` / `?error=` and `AdminBanner` (`components/admin/admin-badges.tsx`). Do not replace that with a toast. The banner shows once: it strips `done` / `error` / `count` / `post` from the URL via `history.replaceState` (`ClearAdminFlash`), so a reload doesn't repeat it — add new flash params to `ADMIN_FLASH_PARAMS`.

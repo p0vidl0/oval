@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { beginOnlinePaymentAction } from "@/lib/payments/checkout-actions";
+import { useSingleFlight } from "@/lib/react/use-single-flight";
 import { useTelegramMiniApp } from "@/lib/telegram/mini-app-context";
 import { openExternalLink } from "@/lib/telegram/open-external-link";
 
@@ -21,7 +22,7 @@ export function PaymentCheckoutPanel({
   const { isMiniApp } = useTelegramMiniApp();
   const [contact, setContact] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [pending, setPending] = useState(false);
+  const { busy, run } = useSingleFlight();
   const [checking, setChecking] = useState(initialChecking);
 
   useEffect(() => {
@@ -38,26 +39,30 @@ export function PaymentCheckoutPanel({
         return;
       }
       openExternalLink(url, false);
+      setChecking(true);
     },
     [isMiniApp],
   );
 
   async function onPay() {
-    setError(null);
-    setPending(true);
-    const formData = new FormData();
-    formData.set("registration_id", registrationId);
-    if (needsReceiptContact && contact.trim()) {
-      formData.set("receipt_contact", contact.trim());
-    }
-    const result = await beginOnlinePaymentAction(formData);
-    setPending(false);
-    if (!result.ok || !result.paymentUrl) {
-      setError(result.error ?? "Не удалось начать оплату");
-      return;
-    }
-    openPaymentUrl(result.paymentUrl);
+    await run(async () => {
+      setError(null);
+      const formData = new FormData();
+      formData.set("registration_id", registrationId);
+      if (needsReceiptContact && contact.trim()) {
+        formData.set("receipt_contact", contact.trim());
+      }
+      const result = await beginOnlinePaymentAction(formData);
+      if (!result.ok || !result.paymentUrl) {
+        setError(result.error ?? "Не удалось начать оплату");
+        return;
+      }
+      openPaymentUrl(result.paymentUrl);
+    });
   }
+
+  const payDisabled =
+    busy || checking || (needsReceiptContact && !contact.trim());
 
   return (
     <div
@@ -87,6 +92,7 @@ export function PaymentCheckoutPanel({
             value={contact}
             onChange={(e) => setContact(e.target.value)}
             required
+            disabled={busy || checking}
           />
         </label>
       ) : null}
@@ -97,13 +103,18 @@ export function PaymentCheckoutPanel({
       ) : null}
       <button
         type="button"
-        className="nl-button nl-button--primary nl-button--block"
+        className={`nl-button nl-button--primary nl-button--block${busy ? " nl-button--pending" : ""}`}
         style={{ marginTop: "var(--space-4)" }}
-        disabled={pending || (needsReceiptContact && !contact.trim())}
+        disabled={payDisabled}
+        aria-busy={busy || checking}
         data-testid="checkout-pay-button"
         onClick={() => void onPay()}
       >
-        {pending ? "Открываем оплату…" : "Оплатить"}
+        {busy
+          ? "Открываем оплату…"
+          : checking
+            ? "Проверяем оплату…"
+            : "Оплатить"}
       </button>
     </div>
   );

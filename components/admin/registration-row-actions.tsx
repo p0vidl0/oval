@@ -1,7 +1,11 @@
 "use client";
 
 import { Fragment, type ReactNode } from "react";
-import { AdminDialog, DialogActions } from "@/components/admin/admin-dialog";
+import {
+  AdminDialog,
+  DialogActions,
+  MarkPaidMethodButtons,
+} from "@/components/admin/admin-dialog";
 import { AdminMenu } from "@/components/admin/admin-menu";
 import { type Attendance, isAbsent } from "@/lib/domain/attendance/rules";
 import type { RegistrationActions } from "@/lib/domain/registration/describe";
@@ -158,24 +162,7 @@ export function AdminRegistrationRowActions({
             «собрано».
           </p>
           {/* Значение нажатой кнопки уходит в FormData как `method`. */}
-          <div className="nl-mark-paid__methods">
-            <button
-              type="submit"
-              name="method"
-              value="cash"
-              className="nl-button nl-button--primary nl-mark-paid__method"
-            >
-              Наличными
-            </button>
-            <button
-              type="submit"
-              name="method"
-              value="bank_transfer"
-              className="nl-button nl-button--primary nl-mark-paid__method"
-            >
-              Переводом
-            </button>
-          </div>
+          <MarkPaidMethodButtons />
           <button
             type="button"
             className="nl-button nl-button--text nl-button--sm"
