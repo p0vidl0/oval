@@ -16,7 +16,9 @@ import {
   getPaymentProviderId,
   isTbankPaymentProvider,
 } from "@/lib/payments/config";
+import { paymentStatusLabel } from "@/lib/payments/status";
 import { syncTbankPaymentFromProvider } from "@/lib/payments/tbank/apply-bank-status";
+import { tbankFailureHint } from "@/lib/payments/tbank/failure-hint";
 import { isTbankProviderPaymentId } from "@/lib/payments/tbank/payment-id";
 import { pageDocumentTitle } from "@/lib/site/public-origin";
 
@@ -139,6 +141,10 @@ export default async function CheckoutPage({ params }: Props) {
                 </NlStatus>
               ) : activePayment.status === "succeeded" ? (
                 <NlStatus paid>Оплачено</NlStatus>
+              ) : activePayment.status === "failed" ? (
+                <NlStatus variant="due">
+                  {paymentStatusLabel(activePayment)}
+                </NlStatus>
               ) : (
                 activePayment.status
               )}
@@ -146,11 +152,19 @@ export default async function CheckoutPage({ params }: Props) {
           </div>
         </dl>
 
-        {activePayment.status === "pending" && tbankLive ? (
+        {(activePayment.status === "pending" ||
+          activePayment.status === "failed") &&
+        tbankLive ? (
           <PaymentCheckoutPanel
             registrationId={registrationId}
             needsReceiptContact={needsReceiptContact}
             initialChecking={initialChecking}
+            paymentFailed={activePayment.status === "failed"}
+            failureHint={
+              activePayment.status === "failed"
+                ? tbankFailureHint(activePayment.metadata)
+                : undefined
+            }
           />
         ) : null}
 

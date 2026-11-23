@@ -16,6 +16,7 @@ import { useIntegrationDb } from "./helpers/setup";
 const run = process.env.OVAL_INTEGRATION === "1" ? describe : describe.skip;
 
 const receipt = { email: "pay@test.example" };
+const defaultTrainingStartsAt = new Date("2027-01-15T18:00:00.000Z");
 
 function mockInitSuccess(paymentIdSuffix: string) {
   setTbankFetchForTests(async (url, init) => {
@@ -71,6 +72,7 @@ run("tbank start checkout", () => {
       paymentId,
       registrationId: regId,
       trainingTitle: title,
+      trainingStartsAt: defaultTrainingStartsAt,
       amountCents: 5000,
       receiptContact: receipt,
     });
@@ -88,6 +90,7 @@ run("tbank start checkout", () => {
       paymentId,
       registrationId: regId,
       trainingTitle: title,
+      trainingStartsAt: defaultTrainingStartsAt,
       amountCents: 5000,
       receiptContact: receipt,
     });
@@ -132,6 +135,7 @@ run("tbank start checkout", () => {
       paymentId,
       registrationId: regId,
       trainingTitle: title,
+      trainingStartsAt: defaultTrainingStartsAt,
       amountCents: 6000,
       receiptContact: receipt,
     };
@@ -185,6 +189,7 @@ run("tbank start checkout", () => {
       paymentId,
       registrationId: regId,
       trainingTitle: title,
+      trainingStartsAt: defaultTrainingStartsAt,
       amountCents: 7000,
       receiptContact: receipt,
     };
@@ -200,6 +205,45 @@ run("tbank start checkout", () => {
     releaseInit?.();
     const firstResult = await first;
     expect(firstResult.ok).toBe(true);
+    setTbankFetchForTests(null);
+  });
+
+  it("starts new Init after terminal failure", async () => {
+    const userId = await seedUser("tbank-init-after-fail");
+    const { sessionId } = await seedPublishedAnnouncement({
+      priceCents: 8000,
+      title: "После отказа",
+    });
+    const title = "После отказа";
+    const regId = await seedRegistration(userId, sessionId);
+    const paymentId = await seedPendingPayment(userId, regId, 8000, "tbank");
+    await db
+      .update(payments)
+      .set({
+        status: "failed",
+        externalId: null,
+        metadata: { tbankAttempt: 1, tbankStatus: "REJECTED" },
+      })
+      .where(eq(payments.id, paymentId));
+
+    mockInitSuccess("fail-retry");
+    const result = await startTbankCheckout({
+      paymentId,
+      registrationId: regId,
+      trainingTitle: title,
+      trainingStartsAt: defaultTrainingStartsAt,
+      amountCents: 8000,
+      receiptContact: receipt,
+    });
+    expect(result.ok).toBe(true);
+
+    const row = await db
+      .select()
+      .from(payments)
+      .where(eq(payments.id, paymentId));
+    expect(row[0]?.status).toBe("pending");
+    expect(row[0]?.metadata?.tbankAttempt).toBe(2);
+    expect(row[0]?.metadata?.tbankOrderId).toBe(`${paymentId}-2`);
     setTbankFetchForTests(null);
   });
 });

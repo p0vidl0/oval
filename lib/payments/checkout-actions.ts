@@ -80,6 +80,7 @@ export async function beginOnlinePaymentAction(formData: FormData): Promise<{
     paymentId: checkout.payment.id,
     registrationId,
     trainingTitle: checkout.session.title,
+    trainingStartsAt: checkout.session.startsAt,
     amountCents: checkout.payment.amountCents,
     receiptContact: { email, phone },
   });

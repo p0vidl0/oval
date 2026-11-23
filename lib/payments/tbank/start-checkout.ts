@@ -9,6 +9,7 @@ import {
   isTbankInitInFlight,
   TBANK_INIT_BUSY_MESSAGE,
 } from "@/lib/payments/tbank/init-lock";
+import { formatTbankTrainingItemName } from "@/lib/payments/tbank/item-name";
 import { nextTbankAttempt } from "@/lib/payments/tbank/order-id";
 import {
   isReusableTbankCheckout,
@@ -91,6 +92,7 @@ export async function startTbankCheckout(params: {
   paymentId: string;
   registrationId: string;
   trainingTitle: string;
+  trainingStartsAt: Date;
   amountCents: number;
   receiptContact: ReceiptContact;
 }): Promise<StartTbankCheckoutResult> {
@@ -110,14 +112,18 @@ export async function startTbankCheckout(params: {
   }
 
   const { paymentId, attempt, baseMeta, reservedMeta } = prepared;
+  const itemLabel = formatTbankTrainingItemName(
+    params.trainingTitle,
+    params.trainingStartsAt,
+  );
   const init = await tbankInit({
     paymentId,
     attempt,
     amountCents: params.amountCents,
-    description: `Оплата тренировки: ${params.trainingTitle}`,
+    description: `Оплата тренировки: ${itemLabel}`,
     registrationId: params.registrationId,
     receiptContact: params.receiptContact,
-    itemName: params.trainingTitle,
+    itemName: itemLabel,
   });
 
   if (!init.ok) {

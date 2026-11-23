@@ -102,9 +102,10 @@ export async function ensurePaymentForRegistration(
       return { ok: false as const, error: "Не удалось создать платёж" };
     }
     payment = created;
-  } else if (payment.status !== "pending") {
+  } else if (payment.status !== "pending" && payment.status !== "failed") {
     // Запись ждёт оплаты, а платёж остался от возврата или переноса
     // (строки, перезаписанные до частичного unique; см. reset-payment.ts).
+    // `failed` не трогаем — показываем отказ и новую попытку по кнопке.
     payment = await resetPaymentForRetry(db, payment, {
       amountCents: session.priceCents,
       currency: session.currency,

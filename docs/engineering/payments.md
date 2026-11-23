@@ -29,7 +29,7 @@ Admin: раздел «Оплата» `/admin/payments` (или карточка 
 
 Повторный клик **Оплатить** по той же записи: если в `metadata` есть актуальный `tbankPaymentUrl` и статус банка ещё «открыт» (`isReusableTbankCheckout`), **новый `Init` не вызывается** — отдаётся сохранённый URL.
 
-`OrderId` = `{paymentId}-{attempt}`; после конечного отказа (`REJECTED` и т.п.) `external_id` сбрасывается, при следующем визите `attempt` увеличивается.
+`OrderId` = `{paymentId}-{attempt}`; после конечного отказа (`REJECTED` и т.п.) `external_id` сбрасывается, `payments.status` = `failed` до явной новой попытки (кнопка «Попробовать снова» → новый `Init`, снова `pending`).
 
 ### Защита от двойного клика (один платёж)
 
@@ -75,6 +75,8 @@ Headers: `Authorization: Bearer $PAYMENT_WEBHOOK_SECRET` или `X-Payment-Webho
 - `BETTER_AUTH_URL` — публичный https (Success/Fail/Notification URL)
 
 Production-образ: доверие к **Russian Trusted CA** (Минцифры) для `securepay.tinkoff.ru` — см. [`.deploy/Dockerfile`](../.deploy/Dockerfile).
+
+Позиция в чеке и `Description` в Init: `дд.мм` (часовой пояс клуба, `Asia/Omsk`) + пробел + `training_sessions.title`.
 
 Поведение без доработки кода (осознанно):
 

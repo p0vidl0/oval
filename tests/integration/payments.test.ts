@@ -30,6 +30,30 @@ run("payments", () => {
     expect(ensured.payment.status).toBe("pending");
   });
 
+  it("ensurePaymentForRegistration keeps failed payment until retry", async () => {
+    const userId = await seedUser("pay-user-failed-keep");
+    const { sessionId } = await seedPublishedAnnouncement({
+      priceCents: 25000,
+    });
+    const regId = await seedRegistration(userId, sessionId);
+    const paymentId = await seedPendingPayment(userId, regId, 25000, "tbank");
+    await db
+      .update(payments)
+      .set({
+        status: "failed",
+        externalId: null,
+        metadata: { tbankStatus: "REJECTED" },
+      })
+      .where(eq(payments.id, paymentId));
+
+    const ensured = await ensurePaymentForRegistration(regId, userId);
+    expect(ensured.ok).toBe(true);
+    if (!ensured.ok || !ensured.payment) return;
+    expect(ensured.payment.id).toBe(paymentId);
+    expect(ensured.payment.status).toBe("failed");
+    expect(ensured.payment.metadata?.tbankStatus).toBe("REJECTED");
+  });
+
   it("ensurePaymentForRegistration does not create a payment for another user", async () => {
     const ownerId = await seedUser("pay-owner");
     const strangerId = await seedUser("pay-stranger");

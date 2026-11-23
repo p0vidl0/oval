@@ -126,6 +126,16 @@ export function formatDateStackParts(d: Date | string): {
   return { dow, day, month };
 }
 
+/** День и месяц в часовом поясе клуба, напр. `23.11`. */
+export function formatDayMonthRu(d: Date | string): string {
+  const date = typeof d === "string" ? new Date(d) : d;
+  return new Intl.DateTimeFormat("ru-RU", {
+    timeZone: TZ,
+    day: "2-digit",
+    month: "2-digit",
+  }).format(date);
+}
+
 export function formatShortListDate(d: Date | string): string {
   const date = typeof d === "string" ? new Date(d) : d;
   const dow = new Intl.DateTimeFormat("ru-RU", {

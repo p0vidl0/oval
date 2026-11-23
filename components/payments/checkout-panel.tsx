@@ -11,12 +11,16 @@ type Props = {
   registrationId: string;
   needsReceiptContact: boolean;
   initialChecking: boolean;
+  paymentFailed: boolean;
+  failureHint?: string;
 };
 
 export function PaymentCheckoutPanel({
   registrationId,
   needsReceiptContact,
   initialChecking,
+  paymentFailed,
+  failureHint,
 }: Props) {
   const router = useRouter();
   const { isMiniApp } = useTelegramMiniApp();
@@ -24,6 +28,10 @@ export function PaymentCheckoutPanel({
   const [error, setError] = useState<string | null>(null);
   const { busy, run } = useSingleFlight();
   const [checking, setChecking] = useState(initialChecking);
+
+  useEffect(() => {
+    setChecking(initialChecking);
+  }, [initialChecking]);
 
   useEffect(() => {
     if (!checking) return;
@@ -75,6 +83,24 @@ export function PaymentCheckoutPanel({
           Проверяем оплату… Если платёж прошёл, статус обновится через несколько
           секунд.
         </p>
+      ) : paymentFailed ? (
+        <>
+          <p
+            className="body-sm"
+            style={{ color: "var(--ink)", margin: 0 }}
+            data-testid="checkout-payment-failed"
+          >
+            Оплата не прошла.
+          </p>
+          {failureHint ? (
+            <p
+              className="caption"
+              style={{ color: "var(--ink-2)", margin: "var(--space-2) 0 0" }}
+            >
+              {failureHint}
+            </p>
+          ) : null}
+        </>
       ) : (
         <p className="body-sm" style={{ color: "var(--ink-2)", margin: 0 }}>
           Место за вами. Нажмите «Оплатить» — откроется защищённая форма
@@ -114,7 +140,9 @@ export function PaymentCheckoutPanel({
           ? "Открываем оплату…"
           : checking
             ? "Проверяем оплату…"
-            : "Оплатить"}
+            : paymentFailed
+              ? "Попробовать снова"
+              : "Оплатить"}
       </button>
     </div>
   );
