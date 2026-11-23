@@ -60,7 +60,7 @@ export async function confirmPaymentSucceeded(params: {
   if (payment.status === "succeeded") {
     return { ok: true, alreadyProcessed: true, paymentId: payment.id };
   }
-  if (payment.status !== "pending") {
+  if (payment.status !== "pending" && payment.status !== "failed") {
     return { ok: false, error: `Payment status is ${payment.status}` };
   }
 
@@ -84,6 +84,10 @@ export async function confirmPaymentSucceeded(params: {
         paidAt: now,
         ...(params.method ? { method: params.method } : {}),
         externalId: params.externalId ?? payment.externalId,
+        metadata: {
+          ...(payment.metadata ?? {}),
+          tbankStatus: "CONFIRMED",
+        },
         updatedAt: now,
       })
       .where(eq(payments.id, payment.id));
@@ -127,16 +131,20 @@ export async function confirmPaymentSucceeded(params: {
     await publishSessionRegistrationsChanged(sessionId);
   }
 
-  await recordServerEvent({
-    name: "payment_success",
-    path: `/cabinet/pay/${payment.registrationId}`,
-    props: {
-      paymentId: payment.id,
-      registrationId: payment.registrationId,
-      sessionId,
-      amountCents: payment.amountCents,
-    },
-  });
+  try {
+    await recordServerEvent({
+      name: "payment_success",
+      path: `/cabinet/pay/${payment.registrationId}`,
+      props: {
+        paymentId: payment.id,
+        registrationId: payment.registrationId,
+        sessionId,
+        amountCents: payment.amountCents,
+      },
+    });
+  } catch {
+    // аналитика не должна влиять на приём оплаты
+  }
 
   return { ok: true, alreadyProcessed: false, paymentId: payment.id };
 }

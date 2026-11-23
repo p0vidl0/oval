@@ -1,7 +1,10 @@
 import { eq } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { payments, registrations, trainingSessions } from "@/lib/db/schema";
-import { getPaymentProviderId } from "@/lib/payments/config";
+import {
+  getPaymentProviderId,
+  isTbankPaymentProvider,
+} from "@/lib/payments/config";
 import { resetPaymentForRetry } from "@/lib/payments/reset-payment";
 
 export async function getRegistrationWithSession(registrationId: string) {
@@ -66,6 +69,13 @@ export async function ensurePaymentForRegistration(
     };
   }
 
+  if (session.currency !== "RUB" && isTbankPaymentProvider()) {
+    return {
+      ok: false as const,
+      error: "Онлайн-оплата доступна только в рублях",
+    };
+  }
+
   if (registration.status !== "active" || registration.paymentState !== "due") {
     return { ok: false as const, error: "Запись недоступна для оплаты" };
   }
@@ -74,7 +84,9 @@ export async function ensurePaymentForRegistration(
   if (!payment) {
     const provider = getPaymentProviderId();
     const id = crypto.randomUUID();
-    const externalId = `${provider}_${id.slice(0, 8)}`;
+    const externalId = isTbankPaymentProvider()
+      ? null
+      : `${provider}_${id.slice(0, 8)}`;
     await db.insert(payments).values({
       id,
       userId: registration.userId,

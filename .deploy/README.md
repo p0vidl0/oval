@@ -34,7 +34,7 @@ Workflow: [`.github/workflows/deploy-vps.yml`](../.github/workflows/deploy-vps.y
 
 **SSH:** `SSH_HOST`, `SSH_USER`, `SSH_KEY`, `SSH_PATH`, опционально `SSH_KNOWN_HOSTS`.
 
-**Секреты приложения:** `DATABASE_URL`, `BETTER_AUTH_SECRET`, `SMTP_USER`, `SMTP_PASS`, `PAYMENT_WEBHOOK_SECRET`, опционально `TELEGRAM_*` (в т.ч. Mini App: bot token + `TELEGRAM_MINI_APP_SHORT_NAME` для deep link) и `VK_CLIENT_ID` / `VK_CLIENT_SECRET` (редирект `https://<домен>/api/auth/callback/vk`).
+**Секреты приложения:** `DATABASE_URL`, `BETTER_AUTH_SECRET`, `SMTP_USER`, `SMTP_PASS`, `PAYMENT_WEBHOOK_SECRET` (mock), опционально оплата Т-Банк: `PAYMENT_PROVIDER=tbank`, `TBANK_TERMINAL_KEY`, `TBANK_PASSWORD`, `TBANK_TAXATION`, `TBANK_VAT`, `TBANK_PAYMENT_METHOD`, `TBANK_PAYMENT_OBJECT`, `TBANK_MEASUREMENT_UNIT`; опционально `TELEGRAM_*` (в т.ч. Mini App: bot token + `TELEGRAM_MINI_APP_SHORT_NAME` для deep link) и `VK_CLIENT_ID` / `VK_CLIENT_SECRET` (редирект `https://<домен>/api/auth/callback/vk`).
 
 Mini App URL в BotFather — публичный `https://<OVAL_DOMAIN>/feed` (или `/`). Вход в WebView — автоматически по `initData`.
 

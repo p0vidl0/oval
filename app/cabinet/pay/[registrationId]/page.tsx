@@ -1,3 +1,4 @@
+import { eq } from "drizzle-orm";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
@@ -5,9 +6,18 @@ import { PaymentCheckoutTracker } from "@/components/analytics/payment-checkout-
 import { NlShell } from "@/components/nl/shell";
 import { NlStatus } from "@/components/nl/status";
 import { BackLink } from "@/components/nl/ui";
+import { PaymentCheckoutPanel } from "@/components/payments/checkout-panel";
 import { getServerSession } from "@/lib/auth/session";
+import { db } from "@/lib/db/client";
+import { user } from "@/lib/db/schema";
 import { formatDateTimeRu, formatPriceRub } from "@/lib/format/datetime";
 import { ensurePaymentForRegistration } from "@/lib/payments/checkout";
+import {
+  getPaymentProviderId,
+  isTbankPaymentProvider,
+} from "@/lib/payments/config";
+import { syncTbankPaymentFromProvider } from "@/lib/payments/tbank/apply-bank-status";
+import { isTbankProviderPaymentId } from "@/lib/payments/tbank/payment-id";
 import { pageDocumentTitle } from "@/lib/site/public-origin";
 
 export const metadata: Metadata = {
@@ -44,6 +54,40 @@ export default async function CheckoutPage({ params }: Props) {
     redirect("/cabinet");
   }
 
+  if (
+    isTbankPaymentProvider() &&
+    payment.status === "pending" &&
+    isTbankProviderPaymentId(payment.externalId)
+  ) {
+    await syncTbankPaymentFromProvider(payment.id);
+    const refreshed = await ensurePaymentForRegistration(
+      registrationId,
+      session.user.id,
+    );
+    if (refreshed.ok && refreshed.payment?.status === "succeeded") {
+      redirect("/cabinet");
+    }
+  }
+
+  const activePayment =
+    (await ensurePaymentForRegistration(registrationId, session.user.id))
+      .payment ?? payment;
+
+  const profileRows = await db
+    .select({ email: user.email, phoneNumber: user.phoneNumber })
+    .from(user)
+    .where(eq(user.id, session.user.id))
+    .limit(1);
+  const profile = profileRows[0];
+  const needsReceiptContact = !profile?.email && !profile?.phoneNumber;
+  const provider = getPaymentProviderId();
+  const tbankLive = isTbankPaymentProvider();
+  const mockMode = provider === "mock";
+  const initialChecking =
+    tbankLive &&
+    activePayment.status === "pending" &&
+    isTbankProviderPaymentId(activePayment.externalId);
+
   return (
     <NlShell tab="cabinet">
       <PaymentCheckoutTracker
@@ -76,27 +120,41 @@ export default async function CheckoutPage({ params }: Props) {
           <div>
             <dt className="nl-label">Сумма</dt>
             <dd className="nl-mono" style={{ fontSize: 20 }}>
-              {formatPriceRub(payment.amountCents, payment.currency)}
+              {formatPriceRub(
+                activePayment.amountCents,
+                activePayment.currency,
+              )}
             </dd>
           </div>
           <div>
             <dt className="nl-label">Статус</dt>
             <dd>
-              {payment.status === "pending" ? (
+              {activePayment.status === "pending" ? (
                 <NlStatus variant="due">
                   Ждёт оплаты ·{" "}
-                  {formatPriceRub(payment.amountCents, payment.currency)}
+                  {formatPriceRub(
+                    activePayment.amountCents,
+                    activePayment.currency,
+                  )}
                 </NlStatus>
-              ) : payment.status === "succeeded" ? (
+              ) : activePayment.status === "succeeded" ? (
                 <NlStatus paid>Оплачено</NlStatus>
               ) : (
-                payment.status
+                activePayment.status
               )}
             </dd>
           </div>
         </dl>
 
-        {payment.status === "pending" ? (
+        {activePayment.status === "pending" && tbankLive ? (
+          <PaymentCheckoutPanel
+            registrationId={registrationId}
+            needsReceiptContact={needsReceiptContact}
+            initialChecking={initialChecking}
+          />
+        ) : null}
+
+        {activePayment.status === "pending" && mockMode ? (
           <div
             className="nl-aside-card"
             style={{ marginTop: "var(--space-6)" }}
@@ -115,9 +173,27 @@ export default async function CheckoutPage({ params }: Props) {
           </div>
         ) : null}
 
-        {payment.status === "succeeded" ? (
+        {activePayment.status === "pending" && !tbankLive && !mockMode ? (
+          <div
+            className="nl-aside-card"
+            style={{ marginTop: "var(--space-6)" }}
+          >
+            <p className="body-sm" style={{ color: "var(--ink-2)", margin: 0 }}>
+              Онлайн-оплата не настроена. Уточните у организаторов.
+            </p>
+            <Link
+              href="/cabinet"
+              className="nl-button nl-button--block"
+              style={{ marginTop: "var(--space-4)" }}
+            >
+              В кабинет
+            </Link>
+          </div>
+        ) : null}
+
+        {activePayment.status === "succeeded" ? (
           <Link
-            href={`/cabinet/payments/${payment.id}`}
+            href={`/cabinet/payments/${activePayment.id}`}
             className="nl-button nl-button--text"
             style={{ marginTop: "var(--space-6)" }}
           >

@@ -4,6 +4,7 @@ import { db } from "@/lib/db/client";
 import { payments } from "@/lib/db/schema";
 import { getPaymentWebhookSecret } from "@/lib/payments/config";
 import { confirmPaymentSucceeded } from "@/lib/payments/confirm-payment";
+import { handleTbankPaymentNotification } from "@/lib/payments/tbank/handle-notification";
 import { secretsMatch } from "@/lib/security/timing-safe-secret";
 
 function statedAmountCents(body: Record<string, unknown>): number | undefined {
@@ -24,6 +25,17 @@ type RouteContext = { params: Promise<{ provider: string }> };
 
 export async function POST(request: Request, context: RouteContext) {
   const { provider } = await context.params;
+
+  if (provider === "tbank") {
+    let body: Record<string, unknown>;
+    try {
+      body = (await request.json()) as Record<string, unknown>;
+    } catch {
+      return new Response("Bad request", { status: 400 });
+    }
+    return handleTbankPaymentNotification(body);
+  }
+
   const secret = getPaymentWebhookSecret();
   if (!secret) {
     return NextResponse.json(

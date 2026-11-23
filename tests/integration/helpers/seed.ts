@@ -83,6 +83,7 @@ export async function seedPendingPayment(
   userId: string,
   registrationId: string,
   amountCents: number,
+  provider: string = "mock",
 ) {
   const id = crypto.randomUUID();
   await db.insert(payments).values({
@@ -92,8 +93,8 @@ export async function seedPendingPayment(
     amountCents,
     currency: "RUB",
     status: "pending",
-    provider: "mock",
-    externalId: `mock_${id.slice(0, 8)}`,
+    provider,
+    externalId: provider === "tbank" ? null : `mock_${id.slice(0, 8)}`,
   });
   return id;
 }

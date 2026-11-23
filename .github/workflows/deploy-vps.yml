@@ -123,6 +123,14 @@ jobs:
           SMTP_USER: ${{ secrets.SMTP_USER }}
           SMTP_PASS: ${{ secrets.SMTP_PASS }}
           PAYMENT_WEBHOOK_SECRET: ${{ secrets.PAYMENT_WEBHOOK_SECRET }}
+          PAYMENT_PROVIDER: ${{ secrets.PAYMENT_PROVIDER }}
+          TBANK_TERMINAL_KEY: ${{ secrets.TBANK_TERMINAL_KEY }}
+          TBANK_PASSWORD: ${{ secrets.TBANK_PASSWORD }}
+          TBANK_TAXATION: ${{ secrets.TBANK_TAXATION }}
+          TBANK_VAT: ${{ secrets.TBANK_VAT }}
+          TBANK_PAYMENT_METHOD: ${{ secrets.TBANK_PAYMENT_METHOD }}
+          TBANK_PAYMENT_OBJECT: ${{ secrets.TBANK_PAYMENT_OBJECT }}
+          TBANK_MEASUREMENT_UNIT: ${{ secrets.TBANK_MEASUREMENT_UNIT }}
           TELEGRAM_OIDC_CLIENT_ID: ${{ secrets.TELEGRAM_OIDC_CLIENT_ID }}
           TELEGRAM_OIDC_CLIENT_SECRET: ${{ secrets.TELEGRAM_OIDC_CLIENT_SECRET }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
@@ -142,6 +150,14 @@ jobs:
             [ -n "${SMTP_USER:-}" ] && echo "SMTP_USER=${SMTP_USER}"
             [ -n "${SMTP_PASS:-}" ] && echo "SMTP_PASS=${SMTP_PASS}"
             echo "PAYMENT_WEBHOOK_SECRET=${PAYMENT_WEBHOOK_SECRET}"
+            [ -n "${PAYMENT_PROVIDER:-}" ] && echo "PAYMENT_PROVIDER=${PAYMENT_PROVIDER}"
+            [ -n "${TBANK_TERMINAL_KEY:-}" ] && echo "TBANK_TERMINAL_KEY=${TBANK_TERMINAL_KEY}"
+            [ -n "${TBANK_PASSWORD:-}" ] && echo "TBANK_PASSWORD=${TBANK_PASSWORD}"
+            [ -n "${TBANK_TAXATION:-}" ] && echo "TBANK_TAXATION=${TBANK_TAXATION}"
+            [ -n "${TBANK_VAT:-}" ] && echo "TBANK_VAT=${TBANK_VAT}"
+            [ -n "${TBANK_PAYMENT_METHOD:-}" ] && echo "TBANK_PAYMENT_METHOD=${TBANK_PAYMENT_METHOD}"
+            [ -n "${TBANK_PAYMENT_OBJECT:-}" ] && echo "TBANK_PAYMENT_OBJECT=${TBANK_PAYMENT_OBJECT}"
+            [ -n "${TBANK_MEASUREMENT_UNIT:-}" ] && echo "TBANK_MEASUREMENT_UNIT=${TBANK_MEASUREMENT_UNIT}"
             [ -n "${TELEGRAM_OIDC_CLIENT_ID:-}" ] && echo "TELEGRAM_OIDC_CLIENT_ID=${TELEGRAM_OIDC_CLIENT_ID}"
             [ -n "${TELEGRAM_OIDC_CLIENT_SECRET:-}" ] && echo "TELEGRAM_OIDC_CLIENT_SECRET=${TELEGRAM_OIDC_CLIENT_SECRET}"
             [ -n "${TELEGRAM_BOT_TOKEN:-}" ] && echo "TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN}"

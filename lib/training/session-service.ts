@@ -7,7 +7,6 @@ import { savePinnedForState } from "@/lib/admin/post-pinning";
 import { db } from "@/lib/db/client";
 import {
   feedPosts,
-  payments,
   registrations,
   trainingSessionEvents,
   trainingSessions,
@@ -15,6 +14,8 @@ import {
 import { insertRegistrationEvents } from "@/lib/domain/registration/events";
 import { livePostCondition } from "@/lib/feed/publication";
 import { allocatePostSlug, instantForNewPostSlug } from "@/lib/feed/slug";
+import { refundRegistrationInTx } from "@/lib/payments/refund-registration-db";
+import { refundProviderPaymentIfNeeded } from "@/lib/payments/refund-with-provider";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -407,62 +408,6 @@ export async function cancelTrainingSession(params: {
   });
 }
 
-async function refundRegistrationInTx(
-  tx: Tx,
-  registrationId: string,
-  actorUserId: string | null,
-) {
-  const rows = await tx
-    .select()
-    .from(registrations)
-    .where(eq(registrations.id, registrationId))
-    .for("update");
-  const reg = rows[0] ?? fail("Запись не найдена");
-  if (reg.status !== "active" || reg.paymentState !== "paid")
-    fail("Возврат возможен только по оплаченной записи");
-
-  const now = new Date();
-  await tx
-    .update(registrations)
-    .set({
-      status: "cancelled",
-      cancelledBy: "admin",
-      paymentState: "refunded",
-      updatedAt: now,
-    })
-    .where(eq(registrations.id, registrationId));
-
-  const payRows = await tx
-    .select()
-    .from(payments)
-    .where(eq(payments.registrationId, registrationId));
-  const pay = payRows[0];
-  if (pay) {
-    await tx
-      .update(payments)
-      .set({
-        status: "cancelled",
-        metadata: {
-          ...(pay.metadata ?? {}),
-          refundedAt: now.toISOString(),
-          refundedBy: actorUserId,
-        },
-        updatedAt: now,
-      })
-      .where(eq(payments.id, pay.id));
-  }
-  await insertRegistrationEvents(tx, [
-    {
-      registrationId,
-      sessionId: reg.trainingSessionId,
-      kind: "refunded",
-      payload: pay ? { paymentId: pay.id, amountCents: pay.amountCents } : {},
-      actorUserId,
-    },
-  ]);
-  return reg.trainingSessionId;
-}
-
 async function transferRegistrationInTx(
   tx: Tx,
   fromRegistrationId: string,
@@ -560,6 +505,10 @@ export async function refundRegistration(params: {
   registrationId: string;
   actorUserId: string | null;
 }): Promise<{ sessionId: string }> {
+  const bank = await refundProviderPaymentIfNeeded(params.registrationId);
+  if (!bank.ok) {
+    fail(bank.error);
+  }
   const sessionId = await db.transaction((tx) =>
     refundRegistrationInTx(tx, params.registrationId, params.actorUserId),
   );
@@ -600,13 +549,18 @@ export async function refundAllPaid(params: {
   sessionId: string;
   actorUserId: string | null;
 }): Promise<{ count: number }> {
-  return db.transaction(async (tx) => {
-    const ids = await paidRegistrationIds(tx, params.sessionId);
-    for (const id of ids) {
-      await refundRegistrationInTx(tx, id, params.actorUserId);
-    }
-    return { count: ids.length };
-  });
+  const ids = await db.transaction(async (tx) =>
+    paidRegistrationIds(tx, params.sessionId),
+  );
+  let count = 0;
+  for (const id of ids) {
+    await refundRegistration({
+      registrationId: id,
+      actorUserId: params.actorUserId,
+    });
+    count += 1;
+  }
+  return { count };
 }
 
 /** Перенос оплаты всех оплативших на другую тренировку. */

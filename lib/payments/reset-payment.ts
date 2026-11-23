@@ -1,7 +1,10 @@
 import { eq } from "drizzle-orm";
 import type { db } from "@/lib/db/client";
 import { payments } from "@/lib/db/schema";
-import { getPaymentProviderId } from "@/lib/payments/config";
+import {
+  getPaymentProviderId,
+  isTbankPaymentProvider,
+} from "@/lib/payments/config";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type Executor = typeof db | Tx;
@@ -27,7 +30,9 @@ export async function resetPaymentForRetry(
   const values = {
     status: "pending" as const,
     provider,
-    externalId: `${provider}_${crypto.randomUUID().slice(0, 8)}`,
+    externalId: isTbankPaymentProvider()
+      ? null
+      : `${provider}_${crypto.randomUUID().slice(0, 8)}`,
     amountCents: price.amountCents,
     currency: price.currency,
     paidAt: null,

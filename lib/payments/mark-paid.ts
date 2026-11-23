@@ -2,7 +2,10 @@ import { eq } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { payments, registrations, trainingSessions } from "@/lib/db/schema";
 import { getPaymentByRegistrationId } from "@/lib/payments/checkout";
-import { getPaymentProviderId } from "@/lib/payments/config";
+import {
+  getPaymentProviderId,
+  isTbankPaymentProvider,
+} from "@/lib/payments/config";
 import { confirmPaymentSucceeded } from "@/lib/payments/confirm-payment";
 import { resetPaymentForRetry } from "@/lib/payments/reset-payment";
 
@@ -58,7 +61,9 @@ export async function markRegistrationPaid(params: {
       currency: session.currency,
       status: "pending",
       provider,
-      externalId: `${provider}_${id.slice(0, 8)}`,
+      externalId: isTbankPaymentProvider()
+        ? null
+        : `${provider}_${id.slice(0, 8)}`,
       metadata: { source: params.source },
     });
     payment = await getPaymentByRegistrationId(registration.id);
