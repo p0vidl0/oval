@@ -38,7 +38,7 @@ Workflow: [`.github/workflows/deploy-vps.yml`](../.github/workflows/deploy-vps.y
 
 Mini App URL в BotFather — публичный `https://<OVAL_DOMAIN>/feed` (или `/`). Вход в WebView — автоматически по `initData`.
 
-Домен, Traefik, `BETTER_AUTH_URL`, лимиты proxy, параметры SMTP без пароля — в **`config.env`**, не в GitHub Secrets.
+Домен, Traefik, `BETTER_AUTH_URL`, `ONLINE_PAYMENT_TOGGLE_DISABLED`, лимиты proxy, параметры SMTP без пароля — в **`config.env`**, не в GitHub Secrets.
 
 На сервере один раз: `docker login ghcr.io` (read packages), если образ приватный.
 

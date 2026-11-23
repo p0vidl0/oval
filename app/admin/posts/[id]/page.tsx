@@ -7,6 +7,7 @@ import { TelegramPublishStatus } from "@/components/admin/telegram-publish-statu
 import { BackLink } from "@/components/nl/ui";
 import { updatePublication } from "@/lib/admin/feed-actions";
 import { isTelegramChannelPublishConfigured } from "@/lib/bots/telegram/channel-config";
+import { isOnlinePaymentToggleDisabled } from "@/lib/config/online-payment-toggle";
 import { postPath } from "@/lib/feed/open-post-url";
 import { listImagesForPost } from "@/lib/feed/post-images";
 import { isPostLive, isPostScheduled } from "@/lib/feed/publication";
@@ -141,6 +142,7 @@ export default async function AdminPostDetailPage({
         }}
         training={post.type === "training_announcement" ? training : null}
         telegramChannelPublish={isTelegramChannelPublishConfigured()}
+        onlinePaymentToggleDisabled={isOnlinePaymentToggleDisabled()}
         existingImages={images.map((img) => ({
           id: img.id,
           src: uploadPublicUrl(img.storageKey),

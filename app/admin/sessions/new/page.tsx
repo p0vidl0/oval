@@ -4,6 +4,7 @@ import { PublicationEditor } from "@/components/admin/publication-editor";
 import { BackLink } from "@/components/nl/ui";
 import { createTrainingAction } from "@/lib/admin/session-actions";
 import { isTelegramChannelPublishConfigured } from "@/lib/bots/telegram/channel-config";
+import { isOnlinePaymentToggleDisabled } from "@/lib/config/online-payment-toggle";
 import { pageDocumentTitle } from "@/lib/site/public-origin";
 
 export const metadata: Metadata = {
@@ -28,6 +29,7 @@ export default async function NewTrainingPage({ searchParams }: Props) {
         action={createTrainingAction}
         mode="training"
         telegramChannelPublish={isTelegramChannelPublishConfigured()}
+        onlinePaymentToggleDisabled={isOnlinePaymentToggleDisabled()}
       />
     </main>
   );

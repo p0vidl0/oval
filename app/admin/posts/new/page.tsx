@@ -6,6 +6,7 @@ import { PublicationEditor } from "@/components/admin/publication-editor";
 import { BackLink } from "@/components/nl/ui";
 import { createPublication } from "@/lib/admin/feed-actions";
 import { isTelegramChannelPublishConfigured } from "@/lib/bots/telegram/channel-config";
+import { isOnlinePaymentToggleDisabled } from "@/lib/config/online-payment-toggle";
 import {
   getAnnouncementForSession,
   getTrainingSessionById,
@@ -61,6 +62,7 @@ export default async function NewPublicationPage({ searchParams }: Props) {
           mode={training ? "announcement" : "news"}
           training={training}
           telegramChannelPublish={isTelegramChannelPublishConfigured()}
+          onlinePaymentToggleDisabled={isOnlinePaymentToggleDisabled()}
         />
       )}
       {!training ? (

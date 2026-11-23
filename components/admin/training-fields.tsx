@@ -7,9 +7,6 @@ import {
 } from "@/lib/admin/training-form-schedule";
 import { formatDateInput, formatTimeInput } from "@/lib/format/datetime";
 
-/** Временно: нельзя менять «Принимать оплату онлайн» в форме. */
-export const ONLINE_PAYMENT_TOGGLE_DISABLED = true;
-
 export type TrainingFieldsValues = {
   title: string;
   startsAt: Date;
@@ -25,10 +22,16 @@ type Props = {
   values?: TrainingFieldsValues | null;
   /** false — дата и время только для чтения (меняются через «Перенести»). */
   scheduleEditable?: boolean;
+  /** Из `ONLINE_PAYMENT_TOGGLE_DISABLED` (`lib/config/online-payment-toggle.ts`). */
+  onlinePaymentToggleDisabled: boolean;
 };
 
 /** Поля тренировки: создание и вкладка «Параметры». Имена полей — как в `lib/admin/training-form.ts`. */
-export function TrainingFields({ values, scheduleEditable = true }: Props) {
+export function TrainingFields({
+  values,
+  scheduleEditable = true,
+  onlinePaymentToggleDisabled,
+}: Props) {
   const v = values;
   return (
     <>
@@ -145,25 +148,23 @@ export function TrainingFields({ values, scheduleEditable = true }: Props) {
           />
           Открыть запись — кнопка «Записаться»
         </label>
-        {ONLINE_PAYMENT_TOGGLE_DISABLED && v?.onlinePaymentEnabled ? (
+        {onlinePaymentToggleDisabled && v?.onlinePaymentEnabled ? (
           <input type="hidden" name="online_payment_enabled" value="on" />
         ) : null}
         <label
           className="nl-check"
           title={
-            ONLINE_PAYMENT_TOGGLE_DISABLED ? "Временно недоступно" : undefined
+            onlinePaymentToggleDisabled ? "Временно недоступно" : undefined
           }
         >
           <input
             type="checkbox"
             name={
-              ONLINE_PAYMENT_TOGGLE_DISABLED
-                ? undefined
-                : "online_payment_enabled"
+              onlinePaymentToggleDisabled ? undefined : "online_payment_enabled"
             }
-            disabled={ONLINE_PAYMENT_TOGGLE_DISABLED}
+            disabled={onlinePaymentToggleDisabled}
             defaultChecked={
-              ONLINE_PAYMENT_TOGGLE_DISABLED
+              onlinePaymentToggleDisabled
                 ? (v?.onlinePaymentEnabled ?? false)
                 : (v?.onlinePaymentEnabled ?? true)
             }

@@ -74,6 +74,8 @@ type Props = {
   existingImages?: PublicationPreviewExistingImage[];
   /** Показать «Запостить в ТГ» (на сервере настроены bot token + channel id). */
   telegramChannelPublish?: boolean;
+  /** `ONLINE_PAYMENT_TOGGLE_DISABLED` для чекбокса онлайн-оплаты. */
+  onlinePaymentToggleDisabled: boolean;
 };
 
 type Viewport = "desktop" | "mobile";
@@ -316,6 +318,7 @@ export function PublicationEditor({
   training,
   existingImages = EMPTY_EXISTING_IMAGES,
   telegramChannelPublish = false,
+  onlinePaymentToggleDisabled,
 }: Props) {
   const formRef = useRef<HTMLFormElement>(null);
   const [viewport, setViewport] = useState<Viewport>("desktop");
@@ -402,7 +405,9 @@ export function PublicationEditor({
 
         {mode === "training" ? (
           <>
-            <TrainingFields />
+            <TrainingFields
+              onlinePaymentToggleDisabled={onlinePaymentToggleDisabled}
+            />
             <label className="nl-check">
               <input
                 name="create_announcement"
