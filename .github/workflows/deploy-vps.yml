@@ -142,6 +142,10 @@ jobs:
           VK_CLIENT_SECRET: ${{ secrets.VK_CLIENT_SECRET }}
         run: |
           set -euo pipefail
+          if [ -z "${OVAL_IMAGE:-}" ]; then
+            echo "OVAL_IMAGE is empty (build-and-push output missing)" >&2
+            exit 1
+          fi
           REMOTE_DIR="${SSH_PATH%/}"
           {
             echo "OVAL_IMAGE=${OVAL_IMAGE}"
@@ -175,5 +179,13 @@ jobs:
             rm -f docker-compose.yaml
             mkdir -p data/uploads
             cat config.env secrets.env > .env
+            set -a
+            # shellcheck source=/dev/null
+            . ./.env
+            set +a
+            if [ -z \"\${OVAL_IMAGE:-}\" ]; then
+              echo 'OVAL_IMAGE missing in .env on server' >&2
+              exit 1
+            fi
             docker compose -f compose.yaml pull
             docker compose -f compose.yaml up -d"

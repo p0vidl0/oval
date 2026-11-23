@@ -8,7 +8,7 @@
 |------|----------|
 | `config.env` | репозиторий [`.deploy/config.env`](config.env) — домен, Traefik, SMTP-хост, публичные URL |
 | `secrets.env` | генерируется в CI при каждом деплое |
-| `.env` | на деплое: `cat config.env secrets.env` — подстановки `${OVAL_*}` для `docker compose` |
+| `.env` | на деплое: `cat config.env secrets.env` — `OVAL_IMAGE` и Traefik; перед `docker compose` CI делает `set -a && . ./.env` |
 | `compose.yaml` | репозиторий |
 | `data/uploads/` | том: загруженные изображения постов (`/app/data/uploads` в контейнере) |
 
