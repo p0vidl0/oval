@@ -102,6 +102,56 @@ run("tbank start checkout", () => {
     setTbankFetchForTests(null);
   });
 
+  it("reuses PaymentURL without second Init", async () => {
+    const userId = await seedUser("tbank-init-reuse");
+    const { sessionId } = await seedPublishedAnnouncement({
+      priceCents: 6000,
+      title: "Повтор оплаты",
+    });
+    const title = "Повтор оплаты";
+    const regId = await seedRegistration(userId, sessionId);
+    const paymentId = await seedPendingPayment(userId, regId, 6000, "tbank");
+
+    let initCalls = 0;
+    setTbankFetchForTests(async (url, init) => {
+      if (!String(url).endsWith("/Init")) {
+        return Response.json({ Success: false, ErrorCode: "99" });
+      }
+      initCalls += 1;
+      const body = JSON.parse(String(init?.body)) as { OrderId?: string };
+      return Response.json({
+        Success: true,
+        ErrorCode: "0",
+        PaymentId: "900111222",
+        PaymentURL: `https://pay.test/${body.OrderId}`,
+        Status: "NEW",
+      });
+    });
+
+    const params = {
+      paymentId,
+      registrationId: regId,
+      trainingTitle: title,
+      amountCents: 6000,
+      receiptContact: receipt,
+    };
+
+    const first = await startTbankCheckout(params);
+    expect(first.ok).toBe(true);
+    if (first.ok) {
+      expect(first.paymentUrl).toBe(`https://pay.test/${paymentId}-1`);
+    }
+    expect(initCalls).toBe(1);
+
+    const second = await startTbankCheckout(params);
+    expect(second.ok).toBe(true);
+    if (second.ok) {
+      expect(second.paymentUrl).toBe(`https://pay.test/${paymentId}-1`);
+    }
+    expect(initCalls).toBe(1);
+    setTbankFetchForTests(null);
+  });
+
   it("rejects parallel Init while in flight", async () => {
     const userId = await seedUser("tbank-init-busy");
     const { sessionId } = await seedPublishedAnnouncement({

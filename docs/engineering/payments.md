@@ -27,6 +27,25 @@ Admin: раздел «Оплата» `/admin/payments` (или карточка 
 3. Банк шлёт нотификацию; `CONFIRMED` закрывает запись через `confirmPaymentSucceeded`.
 4. Возврат в админке: `Cancel` в API, затем запись `refunded` в БД.
 
+Повторный клик **Оплатить** по той же записи: если в `metadata` есть актуальный `tbankPaymentUrl` и статус банка ещё «открыт» (`isReusableTbankCheckout`), **новый `Init` не вызывается** — отдаётся сохранённый URL.
+
+`OrderId` = `{paymentId}-{attempt}`; после конечного отказа (`REJECTED` и т.п.) `external_id` сбрасывается, при следующем визите `attempt` увеличивается.
+
+### Защита от двойного клика (один платёж)
+
+Ограничение **на строку `payments`**, не на сайт: разные участники платят параллельно без очереди.
+
+Сервер (`lib/payments/tbank/start-checkout.ts`, `lib/payments/tbank/init-lock.ts`):
+
+- в транзакции `SELECT … FOR UPDATE` по `payment.id`;
+- перед HTTP `Init` в metadata пишется `tbankInitInFlightAt` (TTL 90 с);
+- второй одновременный `startTbankCheckout` по тому же id → ошибка «Оплата уже создаётся…»;
+- после успеха или ошибки `Init` флаг снимается.
+
+Клиент: `components/payments/checkout-panel.tsx` — `useSingleFlight()`, кнопка отключена в режиме polling после открытия формы.
+
+После возврата с формы банка страница при `pending` + `external_id` вызывает `GetState` (`syncTbankPaymentFromProvider`), если webhook запоздал.
+
 Mini App: ссылка на форму открывается через `Telegram.WebApp.openLink` (см. `components/payments/checkout-panel.tsx`).
 
 ## Webhook mock
@@ -55,4 +74,15 @@ Headers: `Authorization: Bearer $PAYMENT_WEBHOOK_SECRET` или `X-Payment-Webho
 - `TBANK_TAXATION`, `TBANK_VAT`, `TBANK_PAYMENT_METHOD` (например `full_prepayment`), `TBANK_PAYMENT_OBJECT` (`service`), `TBANK_MEASUREMENT_UNIT`
 - `BETTER_AUTH_URL` — публичный https (Success/Fail/Notification URL)
 
-Тесты: `tests/unit/tbank-token.test.ts`, `tests/integration/tbank-payment.test.ts`.
+Поведение без доработки кода (осознанно):
+
+- `PARTIAL_REFUNDED` — только `metadata.tbankStatus`, запись остаётся `paid`.
+- Перенос оплаты в админке — без `Cancel` в T-Bank (деньги не возвращаются, меняется привязка к тренировке).
+
+Тесты:
+
+- `tests/unit/tbank-token.test.ts` — подпись `Token`;
+- `tests/unit/tbank-init-lock.test.ts` — TTL `tbankInitInFlightAt`;
+- `tests/integration/tbank-payment.test.ts` — webhook, refund, `Success=false`;
+- `tests/integration/tbank-start-checkout.test.ts` — attempt после ошибки Init, busy при параллельном Init, reuse URL без второго Init;
+- `tests/integration/payments.test.ts` — `confirmPaymentSucceeded` из `failed`.
