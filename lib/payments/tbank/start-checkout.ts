@@ -40,12 +40,29 @@ export async function startTbankCheckout(params: {
   if (
     payment.status === "pending" &&
     isTbankProviderPaymentId(payment.externalId) &&
-    isReusableTbankCheckout(meta, savedUrl)
+    isReusableTbankCheckout(meta, savedUrl) &&
+    savedUrl
   ) {
-    return { ok: true, paymentUrl: savedUrl! };
+    return { ok: true, paymentUrl: savedUrl };
   }
 
   const attempt = nextTbankAttempt(meta);
+  const reservedMeta: Record<string, unknown> = {
+    ...meta,
+    tbankAttempt: attempt,
+  };
+  delete reservedMeta.tbankPaymentUrl;
+  delete reservedMeta.tbankLastInitError;
+  // Резервируем номер попытки до Init: при ошибке API следующий клик не шлёт тот же OrderId.
+  await db
+    .update(payments)
+    .set({
+      provider: "tbank",
+      metadata: reservedMeta,
+      updatedAt: new Date(),
+    })
+    .where(eq(payments.id, payment.id));
+
   const init = await tbankInit({
     paymentId: payment.id,
     attempt,
@@ -56,6 +73,16 @@ export async function startTbankCheckout(params: {
     itemName: params.trainingTitle,
   });
   if (!init.ok) {
+    await db
+      .update(payments)
+      .set({
+        metadata: {
+          ...reservedMeta,
+          tbankLastInitError: init.error,
+        },
+        updatedAt: new Date(),
+      })
+      .where(eq(payments.id, payment.id));
     return { ok: false, error: init.error };
   }
 

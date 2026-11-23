@@ -38,6 +38,12 @@ export async function handleTbankPaymentNotification(
       : typeof body.Amount === "string" && /^\d+$/.test(body.Amount)
         ? Number(body.Amount)
         : undefined;
+  const bankReportedSuccess =
+    body.Success === true || body.Success === "true"
+      ? true
+      : body.Success === false || body.Success === "false"
+        ? false
+        : undefined;
 
   if (!providerPaymentId || !status) {
     return okResponse();
@@ -94,9 +100,12 @@ export async function handleTbankPaymentNotification(
     webhookDeliveryId: deliveryId,
     webhookPayload: body,
     providerPaymentId,
+    bankReportedSuccess,
   });
 
-  if (status !== "CONFIRMED") {
+  const confirmHandledElsewhere =
+    status === "CONFIRMED" && bankReportedSuccess !== false;
+  if (!confirmHandledElsewhere) {
     try {
       await db.insert(paymentWebhookDeliveries).values({
         id: deliveryKey,
@@ -105,7 +114,7 @@ export async function handleTbankPaymentNotification(
         payload: body,
       });
     } catch {
-      // уже вставлено
+      // уже вставлено (confirmPaymentSucceeded или повтор)
     }
   }
 

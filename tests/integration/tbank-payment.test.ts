@@ -104,6 +104,79 @@ run("tbank payment webhook", () => {
     expect(pay[0]?.status).toBe("failed");
   });
 
+  it("REFUNDED webhook closes registration", async () => {
+    const userId = await seedUser("tbank-wh-refund");
+    const { sessionId } = await seedPublishedAnnouncement({ priceCents: 4000 });
+    const regId = await seedRegistration(userId, sessionId);
+    const paymentId = await seedPendingPayment(userId, regId, 4000, "tbank");
+    await db
+      .update(payments)
+      .set({
+        status: "succeeded",
+        externalId: "888777666",
+        method: "online",
+      })
+      .where(eq(payments.id, paymentId));
+    await db
+      .update(registrations)
+      .set({ paymentState: "paid" })
+      .where(eq(registrations.id, regId));
+
+    const body = tbankNotification({
+      paymentId: "888777666",
+      orderId: `${paymentId}-1`,
+      status: "REFUNDED",
+      amount: 4000,
+    });
+    const res = await POST(
+      new Request("http://localhost/api/webhooks/payment/tbank", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+      { params: Promise.resolve({ provider: "tbank" }) },
+    );
+    expect(await res.text()).toBe("OK");
+    const reg = await db
+      .select()
+      .from(registrations)
+      .where(eq(registrations.id, regId));
+    expect(reg[0]?.paymentState).toBe("refunded");
+  });
+
+  it("ignores CONFIRMED when Success is false", async () => {
+    const userId = await seedUser("tbank-wh-success-false");
+    const { sessionId } = await seedPublishedAnnouncement({ priceCents: 3000 });
+    const regId = await seedRegistration(userId, sessionId);
+    const paymentId = await seedPendingPayment(userId, regId, 3000, "tbank");
+    const body = tbankNotification({
+      paymentId: "777666555",
+      orderId: `${paymentId}-1`,
+      status: "CONFIRMED",
+      amount: 3000,
+    });
+    body.Success = false;
+    body.Token = (await import("@/lib/payments/tbank/token")).signTbankRequest(
+      body,
+      "test-password",
+    );
+
+    const res = await POST(
+      new Request("http://localhost/api/webhooks/payment/tbank", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+      { params: Promise.resolve({ provider: "tbank" }) },
+    );
+    expect(await res.text()).toBe("OK");
+    const reg = await db
+      .select()
+      .from(registrations)
+      .where(eq(registrations.id, regId));
+    expect(reg[0]?.paymentState).toBe("due");
+  });
+
   it("refund via admin calls Cancel before DB", async () => {
     const userId = await seedUser("tbank-refund");
     const { sessionId } = await seedPublishedAnnouncement({ priceCents: 3000 });

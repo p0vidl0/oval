@@ -8,6 +8,7 @@ import {
   isTbankProviderPaymentId,
   TBANK_TERMINAL_FAILURE,
 } from "@/lib/payments/tbank/payment-id";
+import { publishSessionRegistrationsChanged } from "@/lib/realtime/publish-session-registrations-changed";
 
 const PROVIDER = "tbank";
 
@@ -18,8 +19,13 @@ export async function applyTbankStatusToPayment(
     webhookDeliveryId?: string;
     webhookPayload?: Record<string, unknown>;
     providerPaymentId?: string;
+    bankReportedSuccess?: boolean;
   },
 ): Promise<void> {
+  if (status === "CONFIRMED" && opts?.bankReportedSuccess === false) {
+    console.warn("[tbank] CONFIRMED with Success=false", paymentId);
+    return;
+  }
   if (status === "CONFIRMED") {
     await confirmPaymentSucceeded({
       paymentId,
@@ -44,9 +50,7 @@ export async function applyTbankStatusToPayment(
     const pay = await loadPayment(paymentId);
     if (!pay) return;
     if (pay.status === "succeeded") {
-      await db.transaction((tx) =>
-        refundRegistrationInTx(tx, pay.registrationId, null),
-      );
+      await refundRegistrationAfterProvider(pay.registrationId);
     } else if (pay.status === "pending" || pay.status === "failed") {
       await markPaymentFailed({
         paymentId,
@@ -61,9 +65,7 @@ export async function applyTbankStatusToPayment(
     const pay = await loadPayment(paymentId);
     if (!pay) return;
     if (pay.status === "succeeded") {
-      await db.transaction((tx) =>
-        refundRegistrationInTx(tx, pay.registrationId, null),
-      );
+      await refundRegistrationAfterProvider(pay.registrationId);
     }
     return;
   }
@@ -90,6 +92,15 @@ export async function applyTbankStatusToPayment(
     .where(eq(payments.id, pay.id));
 }
 
+async function refundRegistrationAfterProvider(
+  registrationId: string,
+): Promise<void> {
+  const sessionId = await db.transaction((tx) =>
+    refundRegistrationInTx(tx, registrationId, null),
+  );
+  await publishSessionRegistrationsChanged(sessionId);
+}
+
 async function loadPayment(paymentId: string) {
   const rows = await db
     .select()
@@ -110,10 +121,12 @@ export async function syncTbankPaymentFromProvider(
   ) {
     return;
   }
+  const externalId = pay.externalId;
+  if (!externalId) return;
   const { tbankGetState } = await import("@/lib/payments/tbank/client");
-  const state = await tbankGetState(pay.externalId!);
+  const state = await tbankGetState(externalId);
   if (!state.ok || !state.status) return;
   await applyTbankStatusToPayment(paymentId, state.status, {
-    providerPaymentId: pay.externalId!,
+    providerPaymentId: externalId,
   });
 }

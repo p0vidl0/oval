@@ -22,7 +22,11 @@ export async function refundProviderPaymentIfNeeded(
   ) {
     return { ok: true };
   }
-  const cancel = await tbankCancel(pay.externalId!);
+  const externalId = pay.externalId;
+  if (!externalId) {
+    return { ok: true };
+  }
+  const cancel = await tbankCancel(externalId);
   if (!cancel.ok) {
     return { ok: false, error: cancel.error };
   }

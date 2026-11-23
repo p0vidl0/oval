@@ -81,6 +81,31 @@ run("payments", () => {
     }
   });
 
+  it("confirmPaymentSucceeded accepts failed payment (tbank race)", async () => {
+    const userId = await seedUser("pay-user-failed");
+    const { sessionId } = await seedPublishedAnnouncement({
+      priceCents: 12000,
+    });
+    const regId = await seedRegistration(userId, sessionId);
+    const paymentId = await seedPendingPayment(userId, regId, 12000, "tbank");
+    await db
+      .update(payments)
+      .set({ status: "failed" })
+      .where(eq(payments.id, paymentId));
+
+    const result = await confirmPaymentSucceeded({
+      paymentId,
+      provider: "tbank",
+      webhookDeliveryId: "900:CONFIRMED",
+    });
+    expect(result.ok).toBe(true);
+    const reg = await db
+      .select()
+      .from(registrations)
+      .where(eq(registrations.id, regId));
+    expect(reg[0]?.paymentState).toBe("paid");
+  });
+
   it("rejects provider mismatch", async () => {
     const userId = await seedUser("pay-user-3");
     const { sessionId } = await seedPublishedAnnouncement({ priceCents: 1000 });
