@@ -42,7 +42,7 @@ Admin: раздел «Оплата» `/admin/payments` (или карточка 
 - второй одновременный `startTbankCheckout` по тому же id → ошибка «Оплата уже создаётся…»;
 - после успеха или ошибки `Init` флаг снимается.
 
-Клиент: `components/payments/checkout-panel.tsx` — `useSingleFlight()`, кнопка отключена в режиме polling после открытия формы.
+Клиент: `components/payments/checkout-panel.tsx` — `useSingleFlight()`, после открытия формы polling каждые 4 с; **90 с** кнопка «Вернуться к оплате» (reuse `tbankPaymentUrl`).
 
 После возврата с формы банка страница при `pending` + `external_id` вызывает `GetState` (`syncTbankPaymentFromProvider`), если webhook запоздал.
 

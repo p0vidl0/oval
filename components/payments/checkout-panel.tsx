@@ -7,6 +7,9 @@ import { useSingleFlight } from "@/lib/react/use-single-flight";
 import { useTelegramMiniApp } from "@/lib/telegram/mini-app-context";
 import { openExternalLink } from "@/lib/telegram/open-external-link";
 
+/** Сколько ждать перед «Вернуться к оплате» (та же сессия Т-Банка, reuse URL). */
+const RETURN_TO_PAY_MS = 90_000;
+
 type Props = {
   registrationId: string;
   needsReceiptContact: boolean;
@@ -28,10 +31,27 @@ export function PaymentCheckoutPanel({
   const [error, setError] = useState<string | null>(null);
   const { busy, run } = useSingleFlight();
   const [checking, setChecking] = useState(initialChecking);
+  const [canReturnToPay, setCanReturnToPay] = useState(false);
+  /** Сброс таймера «Вернуться к оплате» при каждом открытии формы. */
+  const [paySession, setPaySession] = useState(0);
 
   useEffect(() => {
     setChecking(initialChecking);
   }, [initialChecking]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: paySession перезапускает таймер при повторном открытии формы
+  useEffect(() => {
+    if (!checking) {
+      setCanReturnToPay(false);
+      return;
+    }
+    setCanReturnToPay(false);
+    const id = window.setTimeout(
+      () => setCanReturnToPay(true),
+      RETURN_TO_PAY_MS,
+    );
+    return () => window.clearTimeout(id);
+  }, [checking, paySession]);
 
   useEffect(() => {
     if (!checking) return;
@@ -44,10 +64,12 @@ export function PaymentCheckoutPanel({
       if (isMiniApp) {
         openExternalLink(url, true);
         setChecking(true);
+        setPaySession((n) => n + 1);
         return;
       }
       openExternalLink(url, false);
       setChecking(true);
+      setPaySession((n) => n + 1);
     },
     [isMiniApp],
   );
@@ -69,8 +91,9 @@ export function PaymentCheckoutPanel({
     });
   }
 
+  const waitingForPayment = checking && !canReturnToPay;
   const payDisabled =
-    busy || checking || (needsReceiptContact && !contact.trim());
+    busy || waitingForPayment || (needsReceiptContact && !contact.trim());
 
   return (
     <div
@@ -80,8 +103,9 @@ export function PaymentCheckoutPanel({
     >
       {checking ? (
         <p className="body-sm" style={{ color: "var(--ink-2)", margin: 0 }}>
-          Проверяем оплату… Если платёж прошёл, статус обновится через несколько
-          секунд.
+          {canReturnToPay
+            ? "Оплата ещё не пришла. Можно снова открыть форму банка — та же платёжная сессия."
+            : "Проверяем оплату… Если платёж прошёл, статус обновится через несколько секунд."}
         </p>
       ) : paymentFailed ? (
         <>
@@ -138,11 +162,13 @@ export function PaymentCheckoutPanel({
       >
         {busy
           ? "Открываем оплату…"
-          : checking
+          : checking && !canReturnToPay
             ? "Проверяем оплату…"
-            : paymentFailed
-              ? "Попробовать снова"
-              : "Оплатить"}
+            : checking
+              ? "Вернуться к оплате"
+              : paymentFailed
+                ? "Попробовать снова"
+                : "Оплатить"}
       </button>
     </div>
   );
