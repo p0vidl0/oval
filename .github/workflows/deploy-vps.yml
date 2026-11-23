@@ -178,14 +178,7 @@ jobs:
             cd '${REMOTE_DIR}'
             rm -f docker-compose.yaml
             mkdir -p data/uploads
-            cat config.env secrets.env > .env
-            set -a
-            # shellcheck source=/dev/null
-            . ./.env
-            set +a
-            if [ -z \"\${OVAL_IMAGE:-}\" ]; then
-              echo 'OVAL_IMAGE missing in .env on server' >&2
-              exit 1
-            fi
+            { cat config.env; echo; cat secrets.env; } > .env
+            export OVAL_IMAGE='${OVAL_IMAGE}'
             docker compose -f compose.yaml pull
             docker compose -f compose.yaml up -d"
