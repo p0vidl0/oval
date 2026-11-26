@@ -31,7 +31,8 @@ export function PaymentCheckoutPanel({
   const [error, setError] = useState<string | null>(null);
   const { busy, run } = useSingleFlight();
   const [checking, setChecking] = useState(initialChecking);
-  const [canReturnToPay, setCanReturnToPay] = useState(false);
+  /** Сразу true при возврате на страницу с незавершённым pending+Init (см. initialChecking). */
+  const [canReturnToPay, setCanReturnToPay] = useState(initialChecking);
   /** Сброс таймера «Вернуться к оплате» при каждом открытии формы. */
   const [paySession, setPaySession] = useState(0);
 
@@ -39,10 +40,13 @@ export function PaymentCheckoutPanel({
     setChecking(initialChecking);
   }, [initialChecking]);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: paySession перезапускает таймер при повторном открытии формы
   useEffect(() => {
     if (!checking) {
       setCanReturnToPay(false);
+      return;
+    }
+    if (paySession === 0 && initialChecking) {
+      setCanReturnToPay(true);
       return;
     }
     setCanReturnToPay(false);
@@ -51,7 +55,7 @@ export function PaymentCheckoutPanel({
       RETURN_TO_PAY_MS,
     );
     return () => window.clearTimeout(id);
-  }, [checking, paySession]);
+  }, [checking, paySession, initialChecking]);
 
   useEffect(() => {
     if (!checking) return;
