@@ -2,7 +2,12 @@ import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { publicRosterLabel } from "@/lib/auth/user-display";
 import { closeRentalsForSession } from "@/lib/bike-services/service";
 import { db } from "@/lib/db/client";
-import { feedPosts, registrations, trainingSessions } from "@/lib/db/schema";
+import {
+  feedPosts,
+  registrations,
+  serviceOrders,
+  trainingSessions,
+} from "@/lib/db/schema";
 import { user } from "@/lib/db/schema/auth-schema";
 import { describeRegistration } from "@/lib/domain/registration/describe";
 import { insertRegistrationEvents } from "@/lib/domain/registration/events";
@@ -337,6 +342,23 @@ export async function cancelUserRegistration(
         return { ok: false as const, error: PAID_CANCEL_MESSAGE };
       }
       return { ok: false as const, error: "Нельзя отменить после начала" };
+    }
+    if (actor === "participant") {
+      const rental = await tx
+        .select({ id: serviceOrders.id })
+        .from(serviceOrders)
+        .where(
+          and(
+            eq(serviceOrders.userId, row.registration.userId),
+            eq(serviceOrders.trainingSessionId, row.session.id),
+            eq(serviceOrders.kind, "rental"),
+            eq(serviceOrders.status, "active"),
+          ),
+        )
+        .limit(1);
+      if (rental[0]) {
+        return { ok: false as const, error: PAID_CANCEL_MESSAGE };
+      }
     }
     const cancelledBy = own ? ("user" as const) : ("admin" as const);
     await tx

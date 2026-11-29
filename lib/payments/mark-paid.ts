@@ -110,6 +110,7 @@ export async function markServiceOrderPaid(params: {
   orderId: string;
   method: OnsitePaymentMethod;
   actorUserId: string;
+  now?: Date;
 }) {
   const rows = await db
     .select()
@@ -141,6 +142,7 @@ export async function markServiceOrderPaid(params: {
     source: "admin_onsite",
     actorUserId: params.actorUserId,
     method: params.method,
+    now: params.now,
   });
   if (!result.ok) return { ok: false as const, error: result.error };
   return { ok: true as const, already: false as const };

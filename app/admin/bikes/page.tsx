@@ -18,6 +18,7 @@ import {
   clubDate,
   currentClubMonth,
   monthNominativeTitle,
+  nextMonthAvailable,
   shiftClubMonth,
 } from "@/lib/domain/service-order/pricing";
 import { formatPriceRub } from "@/lib/format/datetime";
@@ -87,10 +88,14 @@ export default async function AdminBikesPage({ searchParams }: Props) {
         <AcceptStoragePaymentDialog
           monthPriceCents={tariffs.storage.priceCents}
           returnTo={returnTo}
-          months={[
-            { value: current, label: monthNominativeTitle(current) },
-            { value: next, label: monthNominativeTitle(next) },
-          ]}
+          months={
+            nextMonthAvailable(now)
+              ? [
+                  { value: current, label: monthNominativeTitle(current) },
+                  { value: next, label: monthNominativeTitle(next) },
+                ]
+              : [{ value: current, label: monthNominativeTitle(current) }]
+          }
         />
       </div>
       {storage.length === 0 ? (

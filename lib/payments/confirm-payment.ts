@@ -2,6 +2,10 @@ import { and, eq } from "drizzle-orm";
 import { recordServerEvent } from "@/lib/analytics/record-event";
 import { applyServiceOrderEffects } from "@/lib/app/effects";
 import { insertServiceOrderEvents } from "@/lib/bike-services/events";
+import {
+  lockServiceOrderForPayment,
+  validateServiceOrderPayment,
+} from "@/lib/bike-services/payability";
 import { db } from "@/lib/db/client";
 import {
   payments,
@@ -10,11 +14,19 @@ import {
   serviceOrders,
 } from "@/lib/db/schema";
 import { insertRegistrationEvents } from "@/lib/domain/registration/events";
+import { reverseOrphanServiceCapture } from "@/lib/payments/reverse-capture";
 import { publishSessionRegistrationsChanged } from "@/lib/realtime/publish-session-registrations-changed";
 
 export type ConfirmPaymentResult =
   | { ok: true; alreadyProcessed: boolean; paymentId: string }
   | { ok: false; error: string };
+
+class ServicePaymentRejected extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ServicePaymentRejected";
+  }
+}
 
 /**
  * Idempotent: webhook retries and duplicate admin clicks are safe.
@@ -30,6 +42,7 @@ export async function confirmPaymentSucceeded(params: {
   actorUserId?: string | null;
   /** Способ оплаты; без него остаётся тот, с которым создан платёж. */
   method?: "online" | "cash" | "bank_transfer";
+  now?: Date;
 }): Promise<ConfirmPaymentResult> {
   if (params.webhookDeliveryId) {
     const deliveryKey = `${params.provider}:${params.webhookDeliveryId}`;
@@ -67,97 +80,145 @@ export async function confirmPaymentSucceeded(params: {
     return { ok: false, error: `Payment status is ${payment.status}` };
   }
 
-  const now = new Date();
+  const now = params.now ?? new Date();
   let rentalSessionId: string | null = null;
 
-  await db.transaction(async (tx) => {
-    if (params.webhookDeliveryId) {
-      const deliveryKey = `${params.provider}:${params.webhookDeliveryId}`;
-      await tx.insert(paymentWebhookDeliveries).values({
-        id: deliveryKey,
-        provider: params.provider,
-        paymentId: payment.id,
-        payload: params.webhookPayload ?? {},
-      });
-    }
+  try {
+    await db.transaction(async (tx) => {
+      let activateOrderId: string | null = null;
+      if (payment.serviceOrderId) {
+        const locked = await lockServiceOrderForPayment(
+          tx,
+          payment.serviceOrderId,
+        );
+        if (!locked) {
+          throw new ServicePaymentRejected("Заказ не найден");
+        }
+        const gate = await validateServiceOrderPayment(tx, locked, now);
+        if (!gate.ok) {
+          throw new ServicePaymentRejected(gate.error);
+        }
+        if (locked.status === "pending") {
+          activateOrderId = locked.id;
+          rentalSessionId = locked.trainingSessionId;
+        } else if (locked.status === "active") {
+          rentalSessionId = locked.trainingSessionId;
+        }
+      }
 
-    await tx
-      .update(payments)
-      .set({
-        status: "succeeded",
-        paidAt: now,
-        ...(params.method ? { method: params.method } : {}),
-        externalId: params.externalId ?? payment.externalId,
-        metadata: {
-          ...(payment.metadata ?? {}),
-          tbankStatus: "CONFIRMED",
-        },
-        updatedAt: now,
-      })
-      .where(eq(payments.id, payment.id));
+      if (params.webhookDeliveryId) {
+        const deliveryKey = `${params.provider}:${params.webhookDeliveryId}`;
+        await tx.insert(paymentWebhookDeliveries).values({
+          id: deliveryKey,
+          provider: params.provider,
+          paymentId: payment.id,
+          payload: params.webhookPayload ?? {},
+        });
+      }
 
-    if (payment.kind === "training" && payment.registrationId) {
+      await tx
+        .update(payments)
+        .set({
+          status: "succeeded",
+          paidAt: now,
+          ...(params.method ? { method: params.method } : {}),
+          externalId: params.externalId ?? payment.externalId,
+          metadata: {
+            ...(payment.metadata ?? {}),
+            tbankStatus: "CONFIRMED",
+          },
+          updatedAt: now,
+        })
+        .where(eq(payments.id, payment.id));
+
+      if (payment.kind === "training" && payment.registrationId) {
+        const updated = await tx
+          .update(registrations)
+          .set({ paymentState: "paid", updatedAt: now })
+          .where(
+            and(
+              eq(registrations.id, payment.registrationId),
+              eq(registrations.status, "active"),
+              eq(registrations.paymentState, "due"),
+            ),
+          )
+          .returning({ sessionId: registrations.trainingSessionId });
+        if (updated[0]) {
+          await insertRegistrationEvents(tx, [
+            {
+              registrationId: payment.registrationId,
+              sessionId: updated[0].sessionId,
+              kind: "payment_succeeded",
+              payload: {
+                paymentId: payment.id,
+                amountCents: payment.amountCents,
+                source: params.source ?? "webhook",
+                method: params.method ?? payment.method,
+              },
+              actorUserId: params.actorUserId ?? null,
+            },
+          ]);
+        }
+        return;
+      }
+
+      if (!activateOrderId) return;
       const updated = await tx
-        .update(registrations)
-        .set({ paymentState: "paid", updatedAt: now })
+        .update(serviceOrders)
+        .set({ status: "active", updatedAt: now })
         .where(
           and(
-            eq(registrations.id, payment.registrationId),
-            eq(registrations.status, "active"),
-            eq(registrations.paymentState, "due"),
+            eq(serviceOrders.id, activateOrderId),
+            eq(serviceOrders.status, "pending"),
           ),
         )
-        .returning({ sessionId: registrations.trainingSessionId });
-      if (updated[0]) {
-        await insertRegistrationEvents(tx, [
-          {
-            registrationId: payment.registrationId,
-            sessionId: updated[0].sessionId,
-            kind: "payment_succeeded",
-            payload: {
-              paymentId: payment.id,
-              amountCents: payment.amountCents,
-              source: params.source ?? "webhook",
-              method: params.method ?? payment.method,
-            },
-            actorUserId: params.actorUserId ?? null,
+        .returning({
+          id: serviceOrders.id,
+          trainingSessionId: serviceOrders.trainingSessionId,
+        });
+      const order = updated[0];
+      if (!order) return;
+      rentalSessionId = order.trainingSessionId;
+      await insertServiceOrderEvents(tx, [
+        {
+          orderId: order.id,
+          kind: "payment_succeeded",
+          payload: {
+            paymentId: payment.id,
+            amountCents: payment.amountCents,
+            source: params.source ?? "webhook",
+            method: params.method ?? payment.method,
           },
-        ]);
-      }
-      return;
-    }
-
-    if (!payment.serviceOrderId) return;
-    const updated = await tx
-      .update(serviceOrders)
-      .set({ status: "active", updatedAt: now })
-      .where(
-        and(
-          eq(serviceOrders.id, payment.serviceOrderId),
-          eq(serviceOrders.status, "pending"),
-        ),
-      )
-      .returning({
-        id: serviceOrders.id,
-        trainingSessionId: serviceOrders.trainingSessionId,
-      });
-    const order = updated[0];
-    if (!order) return;
-    rentalSessionId = order.trainingSessionId;
-    await insertServiceOrderEvents(tx, [
-      {
-        orderId: order.id,
-        kind: "payment_succeeded",
-        payload: {
-          paymentId: payment.id,
-          amountCents: payment.amountCents,
-          source: params.source ?? "webhook",
-          method: params.method ?? payment.method,
+          actorUserId: params.actorUserId ?? null,
         },
-        actorUserId: params.actorUserId ?? null,
-      },
-    ]);
-  });
+      ]);
+    });
+  } catch (error) {
+    if (error instanceof ServicePaymentRejected) {
+      if (
+        payment.serviceOrderId &&
+        (params.source === "webhook" || payment.provider === "tbank")
+      ) {
+        const reversed = await reverseOrphanServiceCapture({
+          paymentId: payment.id,
+          reason: error.message,
+          now,
+          webhookDeliveryId: params.webhookDeliveryId,
+          provider: params.provider,
+          webhookPayload: params.webhookPayload,
+        });
+        if (reversed.ok) {
+          return {
+            ok: true,
+            alreadyProcessed: false,
+            paymentId: payment.id,
+          };
+        }
+      }
+      return { ok: false, error: error.message };
+    }
+    throw error;
+  }
 
   if (payment.kind === "training" && payment.registrationId) {
     const regRows = await db

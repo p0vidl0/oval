@@ -4,6 +4,7 @@
  */
 import { and, eq, inArray } from "drizzle-orm";
 import { insertServiceOrderEvents } from "@/lib/bike-services/events";
+import { closeLapsedPendingStorageOrders } from "@/lib/bike-services/payability";
 import {
   readBikeRentalPriceCents,
   readBikeStoragePriceCents,
@@ -34,6 +35,7 @@ import { countHeldRentalSeats } from "@/lib/domain/service-order/rental-capacity
 import { markServiceOrderPaid } from "@/lib/payments/mark-paid";
 import { storageRefundItemName } from "@/lib/payments/purpose";
 import { refundProviderPaymentIfNeeded } from "@/lib/payments/refund-with-provider";
+import { buildServiceRefundReceipt } from "@/lib/payments/reverse-capture";
 import { buildTbankReceipt } from "@/lib/payments/tbank/receipt";
 import {
   isRegistrationOpen,
@@ -71,6 +73,11 @@ export async function createStorageOrder(params: {
       if (!tariff?.enabled) {
         return { ok: false as const, error: "Хранение сейчас не оформляется" };
       }
+      await closeLapsedPendingStorageOrders(tx, {
+        userId: params.userId,
+        now,
+        periodMonth: plan.month,
+      });
       const orderId = crypto.randomUUID();
       await tx.insert(serviceOrders).values({
         id: orderId,
@@ -286,6 +293,11 @@ export async function staffAcceptServicePayment(
             error: "Хранение сейчас не оформляется",
           };
         }
+        await closeLapsedPendingStorageOrders(tx, {
+          userId: params.userId,
+          now,
+          periodMonth: plan.month,
+        });
         const order = await insertPendingStaffOrder(tx, {
           userId: params.userId,
           actorUserId: params.actorUserId,
@@ -346,8 +358,6 @@ export async function staffAcceptServicePayment(
 /**
  * Полный возврат или частичный для хранения.
  * Онлайн-платёж Т-Банка: сначала Cancel, и только потом БД.
- * Частичный Cancel с суммой подключит платёжный контур; до этого
- * частичный онлайн-возврат заказ не меняет.
  */
 export async function refundServiceOrder(
   params: {
@@ -411,6 +421,7 @@ export async function refundServiceOrder(
     .limit(1);
   const pay = payRows[0];
   if (pay) {
+    const fullReceipt = await buildServiceRefundReceipt(pay.id, refundCents);
     const bank = await refundProviderPaymentIfNeeded(
       pay.id,
       params.mode === "partial"
@@ -425,7 +436,9 @@ export async function refundServiceOrder(
               contact: receiptContact(pay.metadata),
             }),
           }
-        : undefined,
+        : fullReceipt
+          ? { amountCents: refundCents, receipt: fullReceipt }
+          : { amountCents: refundCents },
     );
     if (!bank.ok) return bank;
   }

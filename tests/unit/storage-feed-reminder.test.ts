@@ -72,6 +72,21 @@ describe("storageFeedReminder", () => {
     ).toBe("Хранение за декабрь не оплачено →");
   });
 
+  it("does not treat shortened storage as paid for the next-month banner", () => {
+    expect(
+      storageFeedReminder({
+        now: nov25,
+        orders: [
+          {
+            periodMonth: "2026-11",
+            status: "active",
+            periodEndsAt: new Date("2026-11-24T17:59:59.000Z"),
+          },
+        ],
+      }),
+    ).toBeNull();
+  });
+
   it("says nothing without a paid month", () => {
     expect(storageFeedReminder({ now: dec1, orders: [] })).toBeNull();
     expect(

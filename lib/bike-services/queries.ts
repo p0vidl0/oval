@@ -136,6 +136,7 @@ export async function getStorageFeedReminder(userId: string, now = new Date()) {
     .select({
       periodMonth: serviceOrders.periodMonth,
       status: serviceOrders.status,
+      periodEndsAt: serviceOrders.periodEndsAt,
     })
     .from(serviceOrders)
     .where(
@@ -148,7 +149,13 @@ export async function getStorageFeedReminder(userId: string, now = new Date()) {
     );
   const snapshots: StorageReminderOrder[] = orders.flatMap((order) =>
     order.periodMonth
-      ? [{ periodMonth: order.periodMonth, status: order.status }]
+      ? [
+          {
+            periodMonth: order.periodMonth,
+            status: order.status,
+            periodEndsAt: order.periodEndsAt,
+          },
+        ]
       : [],
   );
   return storageFeedReminder({ now, orders: snapshots });

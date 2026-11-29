@@ -1,6 +1,10 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { parseRole } from "@/lib/auth/roles";
 import { isUserDeleted } from "@/lib/auth/user-active";
+import {
+  closeLapsedPendingStorageOrders,
+  isOpenServiceOrderForMerge,
+} from "@/lib/bike-services/payability";
 import { db } from "@/lib/db/client";
 import {
   payments,
@@ -106,6 +110,7 @@ const OPEN_SERVICE_STATUSES = ["pending", "active"] as const;
 export async function findServiceOrderMergeConflicts(
   sourceUserId: string,
   targetUserId: string,
+  now = new Date(),
 ) {
   const [sourceOrders, targetOrders] = await Promise.all([
     db
@@ -127,8 +132,15 @@ export async function findServiceOrderMergeConflicts(
         ),
       ),
   ]);
-  const targetKeys = new Set(targetOrders.map(serviceOrderKey));
-  return sourceOrders.filter((order) => targetKeys.has(serviceOrderKey(order)));
+  const openSource = sourceOrders.filter((order) =>
+    isOpenServiceOrderForMerge(order, now),
+  );
+  const targetKeys = new Set(
+    targetOrders
+      .filter((order) => isOpenServiceOrderForMerge(order, now))
+      .map(serviceOrderKey),
+  );
+  return openSource.filter((order) => targetKeys.has(serviceOrderKey(order)));
 }
 
 function serviceOrderKey(order: {
@@ -323,9 +335,18 @@ export async function mergeUsers(input: MergeUsersInput): Promise<string> {
       snapshot.movedPaymentIds?.push(pay.id);
     }
 
+    const mergeNow = new Date();
+    await closeLapsedPendingStorageOrders(tx, {
+      userId: source.id,
+      now: mergeNow,
+    });
+    await closeLapsedPendingStorageOrders(tx, {
+      userId: target.id,
+      now: mergeNow,
+    });
     await tx
       .update(serviceOrders)
-      .set({ userId: target.id, updatedAt: new Date() })
+      .set({ userId: target.id, updatedAt: mergeNow })
       .where(eq(serviceOrders.userId, source.id));
 
     const sourceAccounts = await tx

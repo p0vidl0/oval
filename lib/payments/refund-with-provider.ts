@@ -4,17 +4,28 @@ import { payments } from "@/lib/db/schema";
 import { tbankCancel } from "@/lib/payments/tbank/client";
 import { isTbankProviderPaymentId } from "@/lib/payments/tbank/payment-id";
 
+export type RefundCaptureOptions = {
+  amountCents?: number;
+  receipt?: Record<string, unknown>;
+  /** Cancel при pending/failed, если списание уже прошло в банке. */
+  allowPending?: boolean;
+};
+
 /**
- * Отмена в банке по id платежа. Наличные и перевод банк не трогают.
- * Частичная сумма передаёт Amount и чек; без суммы Cancel возвращает всё.
+ * Отмена списания в Т-Банке по id платежа. Наличные и перевод банк не трогают.
+ * Частичная сумма и чек — для возврата; полный возврат услуг тоже с Amount и Receipt.
  * Ошибка банка не меняет БД — её меняет вызывающий код только после `{ ok: true }`.
  */
 export async function refundProviderPaymentIfNeeded(
   paymentId: string,
-  options?: {
-    amountCents?: number;
-    receipt?: Record<string, unknown>;
-  },
+  options?: RefundCaptureOptions,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  return cancelTbankPaymentCapture(paymentId, options);
+}
+
+export async function cancelTbankPaymentCapture(
+  paymentId: string,
+  options?: RefundCaptureOptions,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const payRows = await db
     .select()
@@ -26,22 +37,28 @@ export async function refundProviderPaymentIfNeeded(
     !pay ||
     pay.provider !== "tbank" ||
     pay.method !== "online" ||
-    pay.status !== "succeeded" ||
     !isTbankProviderPaymentId(pay.externalId)
   ) {
     return { ok: true };
   }
+  const cancellable =
+    pay.status === "succeeded" ||
+    (options?.allowPending === true &&
+      (pay.status === "pending" || pay.status === "failed"));
+  if (!cancellable) {
+    return { ok: true };
+  }
   const externalId = pay.externalId;
   if (!externalId) return { ok: true };
-  const partial =
-    options?.amountCents != null && options.amountCents < pay.amountCents;
+
+  const amountCents = options?.amountCents ?? pay.amountCents;
+  const needsExplicitAmount =
+    options?.receipt != null || amountCents < pay.amountCents;
   try {
-    const cancel = await tbankCancel(
-      externalId,
-      partial
-        ? { amountCents: options?.amountCents, receipt: options?.receipt }
-        : undefined,
-    );
+    const cancel = await tbankCancel(externalId, {
+      amountCents: needsExplicitAmount ? amountCents : undefined,
+      receipt: options?.receipt,
+    });
     if (!cancel.ok) return { ok: false, error: cancel.error };
     return { ok: true };
   } catch (error) {

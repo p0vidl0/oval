@@ -108,6 +108,11 @@ export function paymentPurpose(input: PaymentPurposeInput): PaymentPurpose {
   };
 }
 
+/** Префикс позиции чека для полного возврата услуги. */
+export function serviceRefundReceiptItemName(purchaseItemName: string): string {
+  return `Возврат: ${purchaseItemName}`;
+}
+
 /** «Возврат: хранение велосипеда, ноябрь 25–30». Даты — дни возврата, не весь заказ. */
 export function storageRefundItemName(from: Date, to: Date): string {
   const start = clubDate(from);

@@ -107,6 +107,7 @@ export function formatClubDayRange(start: Date, end: Date): string {
 export type StorageReminderOrder = {
   periodMonth: string;
   status: "pending" | "active" | "cancelled" | "refunded";
+  periodEndsAt?: Date | null;
 };
 
 /**
@@ -122,7 +123,10 @@ export function storageFeedReminder(params: {
   const previous = shiftClubMonth(current, -1);
   const paid = (month: string) =>
     params.orders.some(
-      (order) => order.periodMonth === month && order.status === "active",
+      (order) =>
+        order.periodMonth === month &&
+        order.status === "active" &&
+        storageStillCovers(order, params.now),
     );
   const open = (month: string) =>
     params.orders.some(
@@ -180,4 +184,9 @@ function monthKey(date: { year: number; month: number }): string {
 
 function pad(value: number): string {
   return String(value).padStart(2, "0");
+}
+
+function storageStillCovers(order: StorageReminderOrder, now: Date): boolean {
+  if (!order.periodEndsAt) return true;
+  return order.periodEndsAt.getTime() >= now.getTime();
 }

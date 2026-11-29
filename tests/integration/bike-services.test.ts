@@ -12,6 +12,10 @@ import { updateServiceTariff } from "@/lib/bike-services/tariffs";
 import { db } from "@/lib/db/client";
 import { payments, serviceOrderEvents, serviceOrders } from "@/lib/db/schema";
 import { storagePrice } from "@/lib/domain/service-order/pricing";
+import { RENTAL_HOLD_MS } from "@/lib/domain/service-order/rental-capacity";
+import { ensurePaymentForServiceOrder } from "@/lib/payments/checkout";
+import { confirmPaymentSucceeded } from "@/lib/payments/confirm-payment";
+import { markServiceOrderPaid } from "@/lib/payments/mark-paid";
 import { cancelUserRegistration } from "@/lib/training/registrations";
 import { cancelTrainingSession } from "@/lib/training/session-service";
 import {
@@ -289,6 +293,148 @@ run("bike services", () => {
       now: nov18,
     });
     expect(again).toMatchObject({ ok: false, error: "Возврат недоступен" });
+  });
+
+  it("cancels lapsed pending storage and allows a new order for the same month", async () => {
+    await enable("storage");
+    const userId = await seedUser("lapse-storage");
+    const created = await createStorageOrder({
+      userId,
+      month: "2026-11",
+      startDay: 18,
+      now: nov18,
+    });
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    await db
+      .update(serviceOrders)
+      .set({ periodEndsAt: new Date("2026-11-20T17:59:59.000Z") })
+      .where(eq(serviceOrders.id, created.orderId));
+    const nov21 = new Date("2026-11-21T10:00:00+06:00");
+    const again = await createStorageOrder({
+      userId,
+      month: "2026-11",
+      startDay: 1,
+      now: nov21,
+    });
+    expect(again.ok).toBe(true);
+    const rows = await db
+      .select()
+      .from(serviceOrders)
+      .where(eq(serviceOrders.userId, userId));
+    expect(rows.filter((row) => row.status === "pending")).toHaveLength(1);
+    expect(rows.find((row) => row.id === created.orderId)?.status).toBe(
+      "cancelled",
+    );
+  });
+
+  it("rejects payment for lapsed storage and rental over capacity", async () => {
+    await enable("storage");
+    await enable("rental", 1);
+    const userId = await seedUser("pay-gate");
+    const coach = await seedUser("pay-gate-coach");
+    const nov21 = new Date("2026-11-21T10:00:00+06:00");
+    const lapsedStorage = await createStorageOrder({
+      userId,
+      month: "2026-11",
+      startDay: 1,
+      now: nov18,
+    });
+    expect(lapsedStorage.ok).toBe(true);
+    if (!lapsedStorage.ok) return;
+    const ensured = await ensurePaymentForServiceOrder(
+      lapsedStorage.orderId,
+      userId,
+      nov18,
+    );
+    expect(ensured.ok).toBe(true);
+    if (!ensured.ok || !ensured.payment) return;
+    await db
+      .update(serviceOrders)
+      .set({ periodEndsAt: new Date("2026-11-19T17:59:59.000Z") })
+      .where(eq(serviceOrders.id, lapsedStorage.orderId));
+    const lapsedPay = await confirmPaymentSucceeded({
+      paymentId: ensured.payment.id,
+      provider: ensured.payment.provider,
+      now: nov21,
+    });
+    expect(lapsedPay).toMatchObject({
+      ok: false,
+      error: "Срок оплаты хранения истёк",
+    });
+    const marked = await markServiceOrderPaid({
+      orderId: lapsedStorage.orderId,
+      method: "cash",
+      actorUserId: coach,
+      now: nov21,
+    });
+    expect(marked).toMatchObject({ ok: false });
+
+    const { sessionId } = await seedPublishedAnnouncement({ capacity: 10 });
+    const lateA = await seedUser("rental-late-a");
+    const lateB = await seedUser("rental-late-b");
+    await seedRegistration(lateA, sessionId);
+    await seedRegistration(lateB, sessionId);
+    const pendingA = await createRentalOrder({
+      userId: lateA,
+      sessionId,
+      now: nov18,
+    });
+    expect(pendingA.ok).toBe(true);
+    if (!pendingA.ok) return;
+    await db
+      .update(serviceOrders)
+      .set({ createdAt: nov18 })
+      .where(eq(serviceOrders.id, pendingA.orderId));
+    const heldExpired = new Date(nov18.getTime() + RENTAL_HOLD_MS + 1);
+    const paidB = await staffAcceptServicePayment({
+      userId: lateB,
+      kind: "rental",
+      sessionId,
+      method: "cash",
+      actorUserId: coach,
+      now: heldExpired,
+    });
+    expect(paidB.ok).toBe(true);
+    const payA = await ensurePaymentForServiceOrder(
+      pendingA.orderId,
+      lateA,
+      heldExpired,
+    );
+    expect(payA.ok).toBe(true);
+    if (!payA.ok || !payA.payment) return;
+    const confirmA = await confirmPaymentSucceeded({
+      paymentId: payA.payment.id,
+      provider: payA.payment.provider,
+      now: heldExpired,
+    });
+    expect(confirmA).toMatchObject({
+      ok: false,
+      error: "Велосипедов клуба не осталось",
+    });
+  });
+
+  it("blocks registration cancel when club bike rental is paid", async () => {
+    await enable("rental");
+    const userId = await seedUser("reg-rental");
+    const coach = await seedUser("reg-rental-coach");
+    const { sessionId } = await seedPublishedAnnouncement();
+    const registrationId = await seedRegistration(userId, sessionId);
+    const paid = await staffAcceptServicePayment({
+      userId,
+      kind: "rental",
+      sessionId,
+      method: "cash",
+      actorUserId: coach,
+      now: nov18,
+    });
+    expect(paid.ok).toBe(true);
+    const cancelled = await cancelUserRegistration(
+      registrationId,
+      userId,
+      "participant",
+    );
+    expect(cancelled).toMatchObject({ ok: false });
   });
 
   it("saves a bike note on open storage orders", async () => {

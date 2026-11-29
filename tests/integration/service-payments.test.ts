@@ -6,6 +6,7 @@ import {
   mergeUsers,
 } from "@/lib/auth/merge-users";
 import {
+  cancelServiceOrder,
   createStorageOrder,
   refundServiceOrder,
   staffAcceptServicePayment,
@@ -151,6 +152,80 @@ run("service payments", () => {
     expect(order?.status).toBe("active");
   });
 
+  it("refunds orphan capture when webhook confirms a cancelled order", async () => {
+    await enable("storage");
+    const userId = await seedUser("orphan-wh");
+    const created = await createStorageOrder({
+      userId,
+      month: "2026-11",
+      startDay: 1,
+      now: nov18,
+    });
+    if (!created.ok) throw new Error("order");
+    const ensured = await ensurePaymentForServiceOrder(created.orderId, userId);
+    if (!ensured.ok || !ensured.payment) throw new Error("payment");
+    const cancelled = await cancelServiceOrder({
+      orderId: created.orderId,
+      actorUserId: userId,
+      viewer: "participant",
+      source: "user",
+      now: nov18,
+    });
+    expect(cancelled.ok).toBe(true);
+    await db
+      .update(payments)
+      .set({
+        provider: "tbank",
+        method: "online",
+        externalId: "112233445",
+        metadata: { receiptEmail: "orphan@oval.local" },
+      })
+      .where(eq(payments.id, ensured.payment.id));
+
+    const calls: Record<string, unknown>[] = [];
+    setTbankFetchForTests(async (_url, init) => {
+      calls.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+      return Response.json({
+        Success: true,
+        ErrorCode: "0",
+        Status: "REFUNDED",
+      });
+    });
+    const confirmed = await confirmPaymentSucceeded({
+      paymentId: ensured.payment.id,
+      provider: "tbank",
+      externalId: "112233445",
+      source: "webhook",
+      webhookDeliveryId: "wh-orphan-1",
+      webhookPayload: { Status: "CONFIRMED" },
+      now: nov18,
+    });
+    setTbankFetchForTests(null);
+    expect(confirmed).toMatchObject({
+      ok: true,
+      paymentId: ensured.payment.id,
+    });
+    expect(calls).toHaveLength(1);
+    const receipt = calls[0]?.Receipt as {
+      Items?: { Name?: string; Amount?: number }[];
+    };
+    expect(receipt.Items?.[0]?.Name).toMatch(/^Возврат: /);
+    expect(calls[0]?.Amount).toBe(ensured.payment.amountCents);
+    const [pay] = await db
+      .select()
+      .from(payments)
+      .where(eq(payments.id, ensured.payment.id));
+    expect(pay).toMatchObject({
+      status: "cancelled",
+      refundedAmountCents: ensured.payment.amountCents,
+    });
+    const [order] = await db
+      .select()
+      .from(serviceOrders)
+      .where(eq(serviceOrders.id, created.orderId));
+    expect(order?.status).toBe("cancelled");
+  });
+
   it("sends a partial Cancel with amount and leaves the order when Cancel fails", async () => {
     await enable("storage");
     process.env.BIKE_STORAGE_PRICE_RUB = "2000";
@@ -266,6 +341,58 @@ run("service payments", () => {
     expect(order?.periodEndsAt?.toISOString()).toBe("2026-11-24T17:59:59.000Z");
   });
 
+  it("sends full Cancel with receipt for online storage refund", async () => {
+    await enable("storage");
+    process.env.BIKE_STORAGE_PRICE_RUB = "2000";
+    const userId = await seedUser("full-bank");
+    const created = await createStorageOrder({
+      userId,
+      month: "2026-11",
+      startDay: 1,
+      now: nov18,
+    });
+    if (!created.ok) throw new Error("order");
+    const ensured = await ensurePaymentForServiceOrder(created.orderId, userId);
+    if (!ensured.ok || !ensured.payment) throw new Error("payment");
+    await db
+      .update(serviceOrders)
+      .set({ status: "active" })
+      .where(eq(serviceOrders.id, created.orderId));
+    await db
+      .update(payments)
+      .set({
+        status: "succeeded",
+        provider: "tbank",
+        method: "online",
+        externalId: "998877665",
+        metadata: { receiptEmail: "full@oval.local" },
+      })
+      .where(eq(payments.id, ensured.payment.id));
+
+    const calls: Record<string, unknown>[] = [];
+    setTbankFetchForTests(async (_url, init) => {
+      calls.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+      return Response.json({
+        Success: true,
+        ErrorCode: "0",
+        Status: "REFUNDED",
+      });
+    });
+    const refunded = await refundServiceOrder({
+      orderId: created.orderId,
+      actorUserId: userId,
+      mode: "full",
+      now: nov18,
+    });
+    setTbankFetchForTests(null);
+    expect(refunded.ok).toBe(true);
+    expect(calls[0]?.Amount).toBe(ensured.payment.amountCents);
+    const receipt = calls[0]?.Receipt as {
+      Items?: { Name?: string }[];
+    };
+    expect(receipt.Items?.[0]?.Name).toMatch(/^Возврат: Хранение велосипеда/);
+  });
+
   it("fully refunds a club bike paid in cash", async () => {
     await enable("rental");
     process.env.BIKE_RENTAL_PRICE_RUB = "600";
@@ -303,6 +430,46 @@ run("service payments", () => {
       status: "cancelled",
       refundedAmountCents: 60_000,
     });
+  });
+
+  it("merges users when only lapsed pending storage conflicts on paper", async () => {
+    await enable("storage");
+    const sourceId = await seedUser("merge-lapsed-src");
+    const targetId = await seedUser("merge-lapsed-tgt");
+    const nov = await createStorageOrder({
+      userId: sourceId,
+      month: "2026-11",
+      startDay: 1,
+      now: nov18,
+    });
+    const dec = await createStorageOrder({
+      userId: targetId,
+      month: "2026-11",
+      startDay: 1,
+      now: nov18,
+    });
+    expect(nov.ok && dec.ok).toBe(true);
+    if (!nov.ok || !dec.ok) return;
+    await db
+      .update(serviceOrders)
+      .set({ periodEndsAt: new Date("2026-11-19T17:59:59.000Z") })
+      .where(inArray(serviceOrders.id, [nov.orderId, dec.orderId]));
+    const nov21 = new Date("2026-11-21T10:00:00+06:00");
+    expect(
+      await findServiceOrderMergeConflicts(sourceId, targetId, nov21),
+    ).toHaveLength(0);
+    await mergeUsers({
+      sourceUserId: sourceId,
+      targetUserId: targetId,
+      performedByUserId: targetId,
+      kind: "self_link",
+      selfService: true,
+    });
+    const rows = await db
+      .select()
+      .from(serviceOrders)
+      .where(inArray(serviceOrders.userId, [sourceId, targetId]));
+    expect(rows.every((row) => row.userId === targetId)).toBe(true);
   });
 
   it("refuses to merge two open storage orders for the same month", async () => {
