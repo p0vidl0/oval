@@ -26,7 +26,7 @@ export function BikeServicesPanel({ bike }: { bike: UserBikeState }) {
       className="nl-cabinet-section"
       data-testid="cabinet-bike"
     >
-      <h2 className="nl-display nl-cabinet-section__title">Велосипед</h2>
+      <h2 className="nl-display nl-cabinet-section__title">Хранение</h2>
       {bike.storageOrders.length === 0 ? (
         <p className="nl-cabinet-empty">Велосипед на треке не хранится</p>
       ) : (

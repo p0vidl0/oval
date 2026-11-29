@@ -41,7 +41,7 @@ export type UserBikeState = {
   skipPeriodDialog: boolean;
 };
 
-/** Состояние блока «Велосипед»: тарифы, заказы хранения и варианты периода. */
+/** Состояние блока «Хранение» в кабинете: тарифы, заказы и варианты периода. */
 export async function getUserBikeState(
   userId: string,
   now = new Date(),

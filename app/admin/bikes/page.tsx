@@ -15,6 +15,10 @@ import {
 } from "@/lib/bike-services/queries";
 import { listServiceTariffs } from "@/lib/bike-services/tariffs";
 import {
+  storageAdminRefundCaption,
+  storageAdminStatusLabel,
+} from "@/lib/domain/service-order/admin-storage-status";
+import {
   clubDate,
   currentClubMonth,
   monthNominativeTitle,
@@ -119,44 +123,61 @@ export default async function AdminBikesPage({ searchParams }: Props) {
               </tr>
             </thead>
             <tbody>
-              {storage.map((row) => (
-                <tr key={row.order.id}>
-                  <td>
-                    <Link
-                      href={`/admin/registrations?user=${row.order.userId}`}
-                    >
-                      {row.userName || row.userEmail}
-                    </Link>
-                  </td>
-                  <td>{periodLabel(row.order.periodStartsAt)}</td>
-                  <td>
-                    <NlStatus variant={row.view.variant}>
-                      {row.view.label}
-                    </NlStatus>
-                  </td>
-                  <td className="nl-mono">
-                    {formatPriceRub(row.order.amountCents, row.order.currency)}
-                  </td>
-                  <td>
-                    <AdminServiceOrderRowActions
-                      orderId={row.order.id}
-                      kind="storage"
-                      actions={row.view.actions}
-                      amountCents={row.order.amountCents}
-                      participantName={
-                        row.userName ?? row.userEmail ?? undefined
-                      }
-                      returnTo={returnTo}
-                      periodStartsAt={row.order.periodStartsAt?.toISOString()}
-                      periodEndsAt={row.order.periodEndsAt?.toISOString()}
-                      onsiteRefund={
-                        row.paymentMethod === "cash" ||
-                        row.paymentMethod === "bank_transfer"
-                      }
-                    />
-                  </td>
-                </tr>
-              ))}
+              {storage.map((row) => {
+                const refundCaption = storageAdminRefundCaption(row.order);
+                return (
+                  <tr key={row.order.id}>
+                    <td>
+                      <Link
+                        href={`/admin/registrations?user=${row.order.userId}`}
+                      >
+                        {row.userName || row.userEmail}
+                      </Link>
+                    </td>
+                    <td>{periodLabel(row.order.periodStartsAt)}</td>
+                    <td>
+                      <NlStatus variant={row.view.variant}>
+                        {storageAdminStatusLabel(row.view.label, row.order)}
+                      </NlStatus>
+                      {refundCaption ? (
+                        <p
+                          className="caption"
+                          style={{
+                            margin: "var(--space-1) 0 0",
+                            color: "var(--ink-muted)",
+                          }}
+                        >
+                          {refundCaption}
+                        </p>
+                      ) : null}
+                    </td>
+                    <td className="nl-mono">
+                      {formatPriceRub(
+                        row.order.amountCents,
+                        row.order.currency,
+                      )}
+                    </td>
+                    <td>
+                      <AdminServiceOrderRowActions
+                        orderId={row.order.id}
+                        kind="storage"
+                        actions={row.view.actions}
+                        amountCents={row.order.amountCents}
+                        participantName={
+                          row.userName ?? row.userEmail ?? undefined
+                        }
+                        returnTo={returnTo}
+                        periodStartsAt={row.order.periodStartsAt?.toISOString()}
+                        periodEndsAt={row.order.periodEndsAt?.toISOString()}
+                        onsiteRefund={
+                          row.paymentMethod === "cash" ||
+                          row.paymentMethod === "bank_transfer"
+                        }
+                      />
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
