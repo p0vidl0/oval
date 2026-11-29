@@ -18,7 +18,8 @@ export function BikeServicesPanel({
   bike: UserBikeState;
   now: Date;
 }) {
-  if (!bike.storageEnabled && bike.storageOrders.length === 0) return null;
+  const showStorage = bike.storageEnabled || bike.storageOrders.length > 0;
+  if (!showStorage) return null;
   const call = storagePayCallToAction({
     enabled: bike.storageEnabled,
     choices: bike.periodChoices,

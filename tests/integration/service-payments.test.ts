@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { POST } from "@/app/api/webhooks/payment/[provider]/route";
 import {
@@ -333,6 +333,109 @@ run("service payments", () => {
       .from(serviceOrders)
       .where(eq(serviceOrders.userId, sourceId));
     expect(sourceOrder?.status).toBe("pending");
+  });
+
+  it("merges users and moves open storage orders on different months", async () => {
+    await enable("storage");
+    const sourceId = await seedUser("merge-svc-src");
+    const targetId = await seedUser("merge-svc-tgt");
+    const nov25 = new Date("2026-11-25T10:00:00+06:00");
+    expect(
+      (
+        await createStorageOrder({
+          userId: sourceId,
+          month: "2026-11",
+          startDay: 1,
+          now: nov18,
+        })
+      ).ok,
+    ).toBe(true);
+    expect(
+      (
+        await createStorageOrder({
+          userId: targetId,
+          month: "2026-12",
+          startDay: 1,
+          now: nov25,
+        })
+      ).ok,
+    ).toBe(true);
+    await mergeUsers({
+      sourceUserId: sourceId,
+      targetUserId: targetId,
+      performedByUserId: targetId,
+      kind: "self_link",
+      selfService: true,
+    });
+    const rows = await db
+      .select()
+      .from(serviceOrders)
+      .where(inArray(serviceOrders.userId, [sourceId, targetId]));
+    expect(rows).toHaveLength(2);
+    expect(rows.every((row) => row.userId === targetId)).toBe(true);
+  });
+
+  it("lets a pending order be paid after the tariff is turned off", async () => {
+    await enable("storage");
+    const userId = await seedUser("pending-off");
+    const created = await createStorageOrder({
+      userId,
+      month: "2026-11",
+      startDay: 1,
+      now: nov18,
+    });
+    if (!created.ok) throw new Error("order");
+    const actor = await seedUser("tariff-off-admin");
+    const disabled = await updateServiceTariff({
+      kind: "storage",
+      enabled: false,
+      actorUserId: actor,
+    });
+    expect(disabled.ok).toBe(true);
+    const blocked = await createStorageOrder({
+      userId,
+      month: "2026-12",
+      startDay: 1,
+      now: new Date("2026-11-25T10:00:00+06:00"),
+    });
+    expect(blocked.ok).toBe(false);
+
+    const ensured = await ensurePaymentForServiceOrder(
+      created.orderId,
+      userId,
+      nov18,
+    );
+    expect(ensured.ok).toBe(true);
+    if (!ensured.ok || !ensured.payment) return;
+    expect(ensured.payment.amountCents).toBe(200_000);
+  });
+
+  it("fully refunds a paid storage order", async () => {
+    await enable("storage");
+    const userId = await seedUser("storage-full-ref");
+    const coach = await seedUser("coach-sfr");
+    const accepted = await staffAcceptServicePayment({
+      userId,
+      kind: "storage",
+      month: "2026-11",
+      startDay: 18,
+      method: "cash",
+      actorUserId: coach,
+      now: nov18,
+    });
+    if (!accepted.ok) throw new Error("order");
+    const refunded = await refundServiceOrder({
+      orderId: accepted.orderId,
+      actorUserId: coach,
+      mode: "full",
+      now: nov18,
+    });
+    expect(refunded).toMatchObject({ ok: true, amountCents: 86_700 });
+    const [order] = await db
+      .select()
+      .from(serviceOrders)
+      .where(eq(serviceOrders.id, accepted.orderId));
+    expect(order?.status).toBe("refunded");
   });
 });
 

@@ -13,6 +13,7 @@ import {
 } from "@/lib/domain/service-order/describe";
 import {
   currentClubMonth,
+  isPendingStorageLapsed,
   type StoragePeriodChoice,
   shiftClubMonth,
   storagePeriodOptions,
@@ -62,10 +63,21 @@ export async function getUserBikeState(
       ),
     )
     .orderBy(asc(serviceOrders.periodMonth));
+  const openStorage = orders.filter(
+    (order) =>
+      !isPendingStorageLapsed(
+        {
+          kind: "storage",
+          status: order.status,
+          periodEndsAt: order.periodEndsAt,
+        },
+        now,
+      ),
+  );
   const period = storagePeriodOptions({
     now,
     monthPriceCents: tariffs.storage.priceCents,
-    orders: orders.map((order) => ({
+    orders: openStorage.map((order) => ({
       periodMonth: order.periodMonth ?? "",
       status: order.status,
       periodEndsAt: order.periodEndsAt,
@@ -77,7 +89,7 @@ export async function getUserBikeState(
     rentalEnabled: tariffs.rental.enabled,
     rentalPriceCents: tariffs.rental.priceCents,
     rentalCapacity: tariffs.rental.rentalCapacity,
-    storageOrders: orders.map((order) => ({
+    storageOrders: openStorage.map((order) => ({
       order,
       view: describeServiceOrder({ order, viewer: "participant", now }),
     })),

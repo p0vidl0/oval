@@ -2,7 +2,7 @@
 
 ## Модель
 
-- `payments` — один платёж на запись (`registration_id` unique); повторная запись — новая строка со своим платежом
+- `payments` — один платёж на покупку: тренировка (`registration_id` unique) или услуга (`service_order_id` unique); повторная запись — новая строка со своим платежом
 - `payments.method` — `online` (провайдер, mock), `cash` / `bank_transfer` (кнопка «Оплачено» в админке → «Наличными» / «Переводом»), `moved` (зарезервировано для переноса); старые «оплачено на месте» помечены `cash`
 - `payment_webhook_deliveries` — идемпотентность webhook (`id` = `{provider}:{event_id}` для mock, `tbank:{PaymentId}:{Status}` для Т-Банка)
 - Запись: `status = active`, `payment_state` `due` → `paid` при `payment.status = succeeded` (бесплатная запись сразу `free`)
