@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { adminMenuItem } from "./helpers/admin-menu";
 import { loginWithEmailOtp } from "./helpers/login";
 import { seedE2eScenario } from "./helpers/scenarios";
 
@@ -53,9 +54,9 @@ test.describe("admin: Сегодня → список → отметка и оп
 
     // Возврат — в меню «…».
     await row.getByRole("button", { name: "Действия с записью" }).click();
-    await expect(row.getByRole("menuitem", { name: "Возврат" })).toBeVisible();
+    await expect(adminMenuItem(page, "Возврат")).toBeVisible();
     await page.keyboard.press("Escape");
-    await expect(row.getByRole("menuitem", { name: "Возврат" })).toBeHidden();
+    await expect(adminMenuItem(page, "Возврат")).toBeHidden();
 
     await page.getByRole("link", { name: "Журнал" }).click();
     await expect(

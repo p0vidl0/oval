@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import { adminMenuItem } from "./helpers/admin-menu";
 import { loginWithEmailOtp } from "./helpers/login";
 import { type E2eSeedResult, seedE2eScenario } from "./helpers/scenarios";
 
@@ -54,9 +55,7 @@ test.describe("admin: посещаемость", () => {
     await expect(aAfter).toContainText("Без оплаты");
     await expect(button(aAfter, "Оплачено")).toHaveCount(0);
     await button(aAfter, "Действия с записью").click();
-    await expect(
-      aAfter.getByRole("menuitem", { name: "Оплачено…" }),
-    ).toBeVisible();
+    await expect(adminMenuItem(page, "Оплачено…")).toBeVisible();
     await page.keyboard.press("Escape");
 
     // Поиск по имени фильтрует строки без запроса.
