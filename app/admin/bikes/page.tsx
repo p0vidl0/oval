@@ -73,7 +73,13 @@ export default async function AdminBikesPage({ searchParams }: Props) {
         rentalCapacity={tariffs.rental.rentalCapacity}
       />
 
-      <h2 className="nl-display" style={{ marginTop: "var(--space-8)" }}>
+      <h2
+        className="nl-display"
+        style={{
+          marginTop: "var(--space-8)",
+          marginBottom: "var(--space-4)",
+        }}
+      >
         Хранение
       </h2>
       <FilterNav

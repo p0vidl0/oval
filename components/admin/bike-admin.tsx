@@ -5,6 +5,7 @@ import {
   AdminDialog,
   MarkPaidMethodButtons,
 } from "@/components/admin/admin-dialog";
+import { ConfirmSubmitButton } from "@/components/admin/confirm-submit-button";
 import { UserPicker } from "@/components/admin/user-picker";
 import {
   type AdminFormState,
@@ -28,13 +29,12 @@ export function BikeTariffForms({
   storagePriceCents,
   rentalEnabled,
   rentalPriceCents,
-  rentalCapacity,
 }: {
   storageEnabled: boolean;
   storagePriceCents: number;
   rentalEnabled: boolean;
   rentalPriceCents: number;
-  rentalCapacity: number | null;
+  rentalCapacity?: number | null;
 }) {
   return (
     <div className="nl-admin-bikes-tariffs">
@@ -46,76 +46,52 @@ export function BikeTariffForms({
         задаются в настройках сервера (`BIKE_STORAGE_PRICE_RUB`,
         `BIKE_RENTAL_PRICE_RUB`)
       </p>
-      <TariffForm kind="storage" enabled={storageEnabled} capacity={null} />
-      <TariffForm
-        kind="rental"
-        enabled={rentalEnabled}
-        capacity={rentalCapacity}
-      />
+      <TariffToggle kind="storage" enabled={storageEnabled} />
+      <TariffToggle kind="rental" enabled={rentalEnabled} />
     </div>
   );
 }
 
-function TariffForm({
+function TariffToggle({
   kind,
   enabled,
-  capacity,
 }: {
   kind: "storage" | "rental";
   enabled: boolean;
-  capacity: number | null;
 }) {
   const [state, action, pending] = useActionState(
     updateBikeTariffForm,
     INITIAL,
   );
-  const phase = pending
-    ? "pending"
+  const service = kind === "storage" ? "хранение" : "аренду";
+  const toggleLabel = enabled ? "Выключить" : "Включить";
+  const confirmMessage = enabled
+    ? `Выключить ${service}? Новые заказы оформлять нельзя.`
+    : `Включить ${service}?`;
+  const buttonLabel = pending
+    ? "Сохраняем…"
     : state.status === "saved"
-      ? "saved"
-      : "idle";
+      ? "Сохранено"
+      : toggleLabel;
   return (
     <form action={action} className="nl-field">
       <input type="hidden" name="kind" value={kind} />
-      <label className="nl-label">
-        <input
-          type="checkbox"
-          name="enabled"
-          value="1"
-          defaultChecked={enabled}
-        />{" "}
-        {kind === "storage" ? "Хранение включено" : "Аренда включена"}
-      </label>
-      {kind === "rental" ? (
-        <label className="nl-label">
-          Мест на тренировку
-          <input
-            className="nl-input"
-            name="rental_capacity"
-            type="number"
-            min={0}
-            defaultValue={capacity ?? ""}
-            placeholder="без лимита"
-          />
-        </label>
-      ) : null}
+      <input type="hidden" name="enabled" value={enabled ? "0" : "1"} />
+      <p className="caption" style={{ color: "var(--ink-muted)" }}>
+        {kind === "storage" ? "Хранение" : "Аренда"} —{" "}
+        {enabled ? "включено" : "выключено"}
+      </p>
       {state.status === "error" ? (
         <p className="caption" role="alert" style={{ color: "var(--cancel)" }}>
           {state.message}
         </p>
       ) : null}
-      <button
-        type="submit"
+      <ConfirmSubmitButton
+        label={buttonLabel}
+        pendingLabel="Сохраняем…"
+        confirmMessage={confirmMessage}
         className={`nl-button nl-button--primary${pending ? " nl-button--pending" : ""}`}
-        disabled={pending}
-        aria-busy={pending}
-      >
-        {phase === "pending"
-          ? "Сохраняем…"
-          : phase === "saved"
-            ? "Сохранено"
-            : "Сохранить"}
-      </button>
+      />
     </form>
   );
 }

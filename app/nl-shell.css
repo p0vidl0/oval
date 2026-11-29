@@ -2128,6 +2128,10 @@ html[data-analytics-consent="denied"] .nl-analytics-consent {
   display: none;
 }
 
+.nl-admin-menu__panel--portal {
+  z-index: 50;
+}
+
 .nl-admin-menu__panel form {
   display: block;
   margin: 0;
