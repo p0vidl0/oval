@@ -183,10 +183,35 @@ export default async function AdminBikesPage({ searchParams }: Props) {
               {item.orders.length === 0 ? (
                 <p className="caption">Никто не брал велосипед клуба.</p>
               ) : (
-                <ul>
+                <ul className="nl-list-rows">
                   {item.orders.map((order) => (
-                    <li key={order.order.id}>
-                      {order.userName || order.userEmail} — {order.view.label}
+                    <li key={order.order.id} className="nl-list-row">
+                      <div className="nl-list-row__main">
+                        <Link
+                          href={`/admin/registrations?user=${order.order.userId}`}
+                        >
+                          {order.userName || order.userEmail}
+                        </Link>
+                        <p className="caption" style={{ margin: 0 }}>
+                          <NlStatus variant={order.view.variant}>
+                            {order.view.label}
+                          </NlStatus>
+                        </p>
+                      </div>
+                      <AdminServiceOrderRowActions
+                        orderId={order.order.id}
+                        kind="rental"
+                        actions={order.view.actions}
+                        amountCents={order.order.amountCents}
+                        participantName={
+                          order.userName ?? order.userEmail ?? undefined
+                        }
+                        returnTo={returnTo}
+                        onsiteRefund={
+                          order.paymentMethod === "cash" ||
+                          order.paymentMethod === "bank_transfer"
+                        }
+                      />
                     </li>
                   ))}
                 </ul>

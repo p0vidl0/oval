@@ -295,9 +295,11 @@ export async function listUpcomingRentals(now = new Date()) {
       order: serviceOrders,
       userName: user.name,
       userEmail: user.email,
+      paymentMethod: payments.method,
     })
     .from(serviceOrders)
     .innerJoin(user, eq(user.id, serviceOrders.userId))
+    .leftJoin(payments, eq(payments.serviceOrderId, serviceOrders.id))
     .where(
       and(
         eq(serviceOrders.kind, "rental"),
