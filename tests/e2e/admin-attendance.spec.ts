@@ -153,7 +153,9 @@ test.describe("admin: посещаемость", () => {
     await page.goto("/cabinet");
     await expect(page.getByText(/1 тренировка в \d{4}/)).toBeVisible();
     await expect(
-      page.locator(".nl-cabinet-history__row", { hasText: "E2E Attendance" }),
+      page.locator("#history .nl-cabinet-history__row", {
+        hasText: "E2E Attendance",
+      }),
     ).toContainText("Был · оплачено");
     await page.goto("/admin");
     await expect(page).not.toHaveURL(/\/admin/);
