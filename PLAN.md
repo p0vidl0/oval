@@ -161,7 +161,8 @@ Internal API (пример): `POST /api/internal/bot/register`, webhook payments
 - [x] **Тренировки** — session из анонса, лимиты, окно записи
 - [x] **Auth email OTP** — OTP, сессии, профиль (имя — опц.)
 - [x] **Запись + оплата** — регистрация, checkout, mock/webhook; эквайринг TBD
-- [x] **Личный кабинет** — предстоящие / прошедшие, статус «ожидает оплаты»
+- [x] **Личный кабинет** — предстоящие / прошедшие, статус «ожидает оплаты», хранение и аренда велосипеда, платежи в основной колонке
+- [x] **Хранение и аренда** — месяц хранения и велосипед клуба на тренировку; тарифы выключены, пока их не включат в `/admin/bikes`
 - [x] **Посещаемость** — отметки «Был / Не был» тренером (окно 3 дня), «пришёл без записи», «остальные не пришли», «Был / Пропустил» в кабинете, процент в карточке участника
 
 - [~] **Админка** — лента, анонсы, отмена/перенос (фаза 1); экспорт CSV — позже
@@ -185,7 +186,10 @@ training_session_events -- журнал: created / updated / rescheduled / cance
 feed_posts        -- type, title, body, published_at, status (draft|published|unpublished), meta JSON, related_session_id → training_sessions
 
 registrations     -- user_id, training_session_id, status (pending_payment|paid|cancelled|refunded|transferred), cancelled_by, created_at
-payments          -- registration_id, amount, status, provider_ref
+payments          -- kind training|storage|rental, registration_id или service_order_id, amount, refunded_amount_cents, status, provider_ref
+service_tariffs   -- storage|rental, enabled, rental_capacity
+service_orders    -- user, kind, status, period или training_session_id, amount, bike_note
+service_order_events
 
 bot_channels
 bot_publications

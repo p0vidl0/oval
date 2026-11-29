@@ -30,6 +30,8 @@ type Props = {
   refundAction: (formData: FormData) => Promise<void>;
   transferAction: (formData: FormData) => Promise<void>;
   removeAction: (formData: FormData) => Promise<void>;
+  /** Дополнительный пункт «…», например аренда велосипеда клуба. */
+  extraMenu?: ReactNode;
 };
 
 const REFUND_CONFIRM =
@@ -59,6 +61,7 @@ export function AdminRegistrationRowActions({
   refundAction,
   transferAction,
   removeAction,
+  extraMenu,
 }: Props) {
   const menu: ReactNode[] = [];
 
@@ -176,6 +179,7 @@ export function AdminRegistrationRowActions({
   );
   if (markPaidInMenu)
     menu.unshift(<Fragment key="paid">{markPaidDialog(true)}</Fragment>);
+  if (extraMenu) menu.push(<Fragment key="extra">{extraMenu}</Fragment>);
 
   if (!actions.markPaid && menu.length === 0) return null;
   return (

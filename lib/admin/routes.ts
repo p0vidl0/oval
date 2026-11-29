@@ -49,6 +49,11 @@ const MENU: {
         label: "Оплата",
         capability: "payments.refund",
       },
+      {
+        href: "/admin/bikes",
+        label: "Велосипеды",
+        capability: "payments.refund",
+      },
     ],
   },
   {

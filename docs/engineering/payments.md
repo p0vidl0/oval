@@ -76,11 +76,13 @@ Headers: `Authorization: Bearer $PAYMENT_WEBHOOK_SECRET` или `X-Payment-Webho
 
 Production-образ: доверие к **Russian Trusted CA** (Минцифры) для `securepay.tinkoff.ru` — см. [`.deploy/Dockerfile`](../.deploy/Dockerfile).
 
-Позиция в чеке и `Description` в Init: `дд.мм` (часовой пояс клуба, `Asia/Omsk`) + пробел + `training_sessions.title`.
+Позиция в чеке и `Description` в Init берутся из `paymentPurpose`: для тренировки `дд.мм` (часовой пояс клуба, `Asia/Omsk`) + пробел + название; для услуг — «Хранение велосипеда, декабрь 2026» или «Аренда велосипеда 27.11 Ночная». `payments.kind` — `training` / `storage` / `rental`. У тренировки заполнен `registration_id`, у услуги — `service_order_id`. Один платёж на покупку.
+
+Частичный возврат хранения: админ выбирает последний день, сервер считает сумму от оплаченной (`storageRefundAmount`). Т-Банк — `Cancel` с `Amount` и чеком на эту сумму; наличные и перевод — только запись в БД, деньги тренер возвращает сам. В заказе и платеже пишется `refunded_amount_cents`, `period_ends_at` сдвигается, статус заказа остаётся `active`. Повторный возврат недоступен. Если `Cancel` не прошёл, БД не меняется.
 
 Поведение без доработки кода (осознанно):
 
-- `PARTIAL_REFUNDED` — только `metadata.tbankStatus`, запись остаётся `paid`.
+- `PARTIAL_REFUNDED` для тренировки — только `metadata.tbankStatus`, запись остаётся `paid`. Для хранения частичный возврат уже записан действием админа (`refunded_amount_cents`, новый `period_ends_at`); нотификация лишь сверяет сумму.
 - Перенос оплаты в админке — без `Cancel` в T-Bank (деньги не возвращаются, меняется привязка к тренировке).
 
 Тесты:

@@ -37,6 +37,8 @@ Generated env: `.docker/env/<project>.env` via `pnpm run task -- render-env [pro
 
 Secrets: [`.docker/env/oval-dev.local.env`](../../.docker/env/oval-dev.local.env) (`BETTER_AUTH_SECRET`) — mounted into the dev container when present.
 
+Цены велосипедов — целые рубли в env, пустое или некорректное значение откатывается к умолчанию: `BIKE_STORAGE_PRICE_RUB` (2000 за месяц) и `BIKE_RENTAL_PRICE_RUB` (600 за тренировку). Тарифы по умолчанию выключены.
+
 Host-only tools (lint, unit tests) still use **pnpm on the host** with root `.env` or rendered env as today.
 
 ## Git hooks (Lefthook)

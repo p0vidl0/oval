@@ -11,6 +11,8 @@ import {
   refundAllPaidAction,
   transferAllPaidAction,
 } from "@/lib/admin/session-actions";
+import { listOpenRentalsByUser } from "@/lib/bike-services/queries";
+import { listServiceTariffs } from "@/lib/bike-services/tariffs";
 import { canMarkAttendance } from "@/lib/domain/attendance/rules";
 import type { DescribeRegistrationInput } from "@/lib/domain/registration/describe";
 import { formatShortListDate, formatTimeHm } from "@/lib/format/datetime";
@@ -57,9 +59,11 @@ export async function ListTab({
   }).ok;
   const unmarked = counts.taken - counts.marked;
   const sessionId = session.id;
-  const [rows, targets] = await Promise.all([
+  const [rows, targets, rentals, tariffs] = await Promise.all([
     listSessionRegistrationsAdmin(sessionId, filter),
     listTransferTargets(sessionId),
+    listOpenRentalsByUser(sessionId),
+    listServiceTariffs(),
   ]);
   const filterHref = (key: ParticipantsFilter) =>
     tabHref(sessionId, "list", key === "active" ? {} : { filter: key });
@@ -125,6 +129,8 @@ export async function ListTab({
           rows={rows}
           transferTargets={transferTargets}
           attendanceLate={attendanceLate}
+          rentals={rentals}
+          rentalEnabled={tariffs.rental.enabled}
         />
       </ParticipantsSearch>
     </section>

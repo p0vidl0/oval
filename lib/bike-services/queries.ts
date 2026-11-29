@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, gte, inArray } from "drizzle-orm";
 import { listServiceTariffs } from "@/lib/bike-services/tariffs";
 import { db } from "@/lib/db/client";
-import { serviceOrders, trainingSessions } from "@/lib/db/schema";
+import { payments, serviceOrders, trainingSessions } from "@/lib/db/schema";
 import { user } from "@/lib/db/schema/auth-schema";
 import {
   type StorageReminderOrder,
@@ -84,6 +84,32 @@ export async function getUserBikeState(
     periodChoices: period.choices,
     skipPeriodDialog: period.skipDialog,
   };
+}
+
+/** Незакрытые аренды одной тренировки, по участнику. */
+export async function listOpenRentalsByUser(sessionId: string) {
+  const rows = await db
+    .select()
+    .from(serviceOrders)
+    .where(
+      and(
+        eq(serviceOrders.kind, "rental"),
+        eq(serviceOrders.trainingSessionId, sessionId),
+        inArray(serviceOrders.status, ["pending", "active"]),
+      ),
+    );
+  return new Map(rows.map((order) => [order.userId, order]));
+}
+
+/** Месяцы, по которым уже есть заказы хранения, новые сверху. */
+export async function listStorageMonths(): Promise<string[]> {
+  const rows = await db
+    .selectDistinct({ month: serviceOrders.periodMonth })
+    .from(serviceOrders)
+    .where(eq(serviceOrders.kind, "storage"));
+  return rows
+    .flatMap((row) => (row.month ? [row.month] : []))
+    .sort((a, b) => b.localeCompare(a));
 }
 
 /** Плашка «хранить дальше» для ленты. Нет истории оплаты — нет плашки. */
@@ -223,9 +249,11 @@ export async function listStorageOrdersForMonth(
       order: serviceOrders,
       userName: user.name,
       userEmail: user.email,
+      paymentMethod: payments.method,
     })
     .from(serviceOrders)
     .innerJoin(user, eq(user.id, serviceOrders.userId))
+    .leftJoin(payments, eq(payments.serviceOrderId, serviceOrders.id))
     .where(
       and(
         eq(serviceOrders.kind, "storage"),

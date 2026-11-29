@@ -1,3 +1,7 @@
+import {
+  AdminDialog,
+  MarkPaidMethodButtons,
+} from "@/components/admin/admin-dialog";
 import { AttendanceButtons } from "@/components/admin/attendance-buttons";
 import {
   AdminRegistrationRowActions,
@@ -11,10 +15,13 @@ import {
   adminRemoveRegistrationForm,
   adminTransferPaymentForm,
 } from "@/lib/admin/registration-actions";
+import { acceptRentalPaymentForm } from "@/lib/admin/service-order-actions";
+import type { listOpenRentalsByUser } from "@/lib/bike-services/queries";
 import {
   type DescribeRegistrationInput,
   describeRegistration,
 } from "@/lib/domain/registration/describe";
+import { describeServiceOrder } from "@/lib/domain/service-order/describe";
 import { formatPriceRub, formatShortListDate } from "@/lib/format/datetime";
 import { paymentMethodSuffix } from "@/lib/payments/status";
 import type { listSessionRegistrationsAdmin } from "@/lib/training/admin-queries";
@@ -28,6 +35,8 @@ type Props = {
   transferTargets: TransferTarget[];
   /** `attendance.markLate`: отметки после окна. */
   attendanceLate?: boolean;
+  rentals: Awaited<ReturnType<typeof listOpenRentalsByUser>>;
+  rentalEnabled: boolean;
 };
 
 /** Список участников под телефон: имя и статус, основное действие, «…». */
@@ -37,6 +46,8 @@ export function SessionParticipantsList({
   rows,
   transferTargets,
   attendanceLate,
+  rentals,
+  rentalEnabled,
 }: Props) {
   const now = new Date();
   return (
@@ -55,6 +66,15 @@ export function SessionParticipantsList({
               now,
               capabilities: { attendanceLate },
             });
+            const rental = rentals.get(registration.userId);
+            const rentalView = rental
+              ? describeServiceOrder({
+                  order: rental,
+                  session,
+                  viewer: "staff",
+                  now,
+                })
+              : null;
             const amount =
               view.active && registration.paymentState === "paid"
                 ? ` · ${formatPriceRub(
@@ -91,6 +111,13 @@ export function SessionParticipantsList({
                     {registration.source === "coach" ? (
                       <span className="nl-tag nl-tag--plain">без записи</span>
                     ) : null}
+                    {rentalView ? (
+                      <NlStatus variant={rentalView.variant}>
+                        {rentalView.variant === "due"
+                          ? "велосипед клуба · ждёт оплаты"
+                          : "велосипед клуба"}
+                      </NlStatus>
+                    ) : null}
                   </>
                 }
                 meta={[
@@ -121,6 +148,51 @@ export function SessionParticipantsList({
                       refundAction={adminMarkRefundedForm}
                       transferAction={adminTransferPaymentForm}
                       removeAction={adminRemoveRegistrationForm}
+                      extraMenu={
+                        rentalEnabled && !rental ? (
+                          <AdminDialog
+                            title="Велосипед клуба"
+                            triggerLabel="Велосипед клуба · оплачено"
+                            triggerClassName=""
+                            triggerRole="menuitem"
+                          >
+                            {(close) => (
+                              <form
+                                action={acceptRentalPaymentForm}
+                                className="nl-dialog__body"
+                              >
+                                <input
+                                  type="hidden"
+                                  name="user_id"
+                                  value={registration.userId}
+                                />
+                                <input
+                                  type="hidden"
+                                  name="session_id"
+                                  value={sessionId}
+                                />
+                                <input
+                                  type="hidden"
+                                  name="return_to"
+                                  value={`/admin/sessions/${sessionId}`}
+                                />
+                                <p className="caption nl-dialog__note">
+                                  Отметить, что участник оплатил велосипед
+                                  клуба.
+                                </p>
+                                <MarkPaidMethodButtons />
+                                <button
+                                  type="button"
+                                  className="nl-button nl-button--text nl-button--sm"
+                                  onClick={close}
+                                >
+                                  Отмена
+                                </button>
+                              </form>
+                            )}
+                          </AdminDialog>
+                        ) : null
+                      }
                     />
                   </>
                 }
