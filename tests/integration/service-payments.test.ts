@@ -70,6 +70,43 @@ run("service payments", () => {
     expect(listed.some((row) => row.kind === "storage")).toBe(true);
   });
 
+  it("activates storage from the mock webhook", async () => {
+    await enable("storage");
+    const userId = await seedUser("wh-mock-storage");
+    const created = await createStorageOrder({
+      userId,
+      month: "2026-11",
+      startDay: 1,
+      now: nov18,
+    });
+    if (!created.ok) throw new Error("order");
+    const ensured = await ensurePaymentForServiceOrder(created.orderId, userId);
+    if (!ensured.ok || !ensured.payment) throw new Error("payment");
+
+    const secret = process.env.PAYMENT_WEBHOOK_SECRET ?? "test-webhook-secret";
+    const res = await POST(
+      new Request("http://localhost/api/webhooks/payment/mock", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${secret}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          event_id: `mock-${created.orderId}`,
+          payment_id: ensured.payment.id,
+          status: "succeeded",
+        }),
+      }),
+      { params: Promise.resolve({ provider: "mock" }) },
+    );
+    expect(res.status).toBe(200);
+    const [order] = await db
+      .select()
+      .from(serviceOrders)
+      .where(eq(serviceOrders.id, created.orderId));
+    expect(order?.status).toBe("active");
+  });
+
   it("activates storage from the T-Bank webhook", async () => {
     await enable("storage");
     const userId = await seedUser("wh-storage");

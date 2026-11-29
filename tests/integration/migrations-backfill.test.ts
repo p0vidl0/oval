@@ -139,6 +139,20 @@ run("migrations backfill", () => {
     });
   });
 
+  it("backfills payment kind as training for legacy rows", async () => {
+    const rows = await client.unsafe(
+      "SELECT id, kind, registration_id, service_order_id FROM payments ORDER BY id",
+    );
+    expect(rows.map((r) => r.kind)).toEqual([
+      "training",
+      "training",
+      "training",
+    ]);
+    expect(rows.every((r) => r.registration_id && !r.service_order_id)).toBe(
+      true,
+    );
+  });
+
   it("makes the unique index partial: re-registering adds a row", async () => {
     await client.unsafe(`
       INSERT INTO registrations(id, user_id, training_session_id, status, payment_state)
