@@ -5,6 +5,7 @@ import { NlStatus } from "@/components/nl/status";
 import { BackLink } from "@/components/nl/ui";
 import { getServerSession } from "@/lib/auth/session";
 import { formatDateTimeRu, formatPriceRub } from "@/lib/format/datetime";
+import { paymentPurpose } from "@/lib/payments/purpose";
 import { getPaymentForUser } from "@/lib/payments/queries";
 import { paymentStatusLabel } from "@/lib/payments/status";
 import { pageDocumentTitle } from "@/lib/site/public-origin";
@@ -23,7 +24,12 @@ export default async function PaymentReceiptPage({ params }: Props) {
   const row = await getPaymentForUser(id, session.user.id);
   if (!row) notFound();
 
-  const { payment, session: training } = row;
+  const { payment } = row;
+  const purpose = purposeOf(row);
+  const subject =
+    row.kind === "training"
+      ? `${row.session.title} · ${formatDateTimeRu(row.session.startsAt)}`
+      : purpose.title;
 
   return (
     <NlShell tab="cabinet">
@@ -40,10 +46,10 @@ export default async function PaymentReceiptPage({ params }: Props) {
           style={{ marginTop: "var(--space-6)", gap: "var(--space-3)" }}
         >
           <div>
-            <dt className="nl-label">Тренировка</dt>
-            <dd>
-              {training.title} · {formatDateTimeRu(training.startsAt)}
-            </dd>
+            <dt className="nl-label">
+              {row.kind === "training" ? "Тренировка" : "Услуга"}
+            </dt>
+            <dd>{subject}</dd>
           </div>
           <div>
             <dt className="nl-label">Сумма</dt>
@@ -76,4 +82,28 @@ export default async function PaymentReceiptPage({ params }: Props) {
       </main>
     </NlShell>
   );
+}
+
+function purposeOf(
+  row: NonNullable<Awaited<ReturnType<typeof getPaymentForUser>>>,
+) {
+  if (row.kind === "training") {
+    return paymentPurpose({
+      kind: "training",
+      registrationId: row.registration.id,
+      session: row.session,
+    });
+  }
+  if (row.kind === "storage") {
+    return paymentPurpose({
+      kind: "storage",
+      orderId: row.order.id,
+      periodMonth: row.order.periodMonth ?? "",
+    });
+  }
+  return paymentPurpose({
+    kind: "rental",
+    orderId: row.order.id,
+    session: row.session,
+  });
 }

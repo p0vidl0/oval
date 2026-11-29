@@ -47,14 +47,14 @@ export async function tbankInit(params: {
   attempt: number;
   amountCents: number;
   description: string;
-  registrationId: string;
+  returnPath: string;
   receiptContact: ReceiptContact;
   itemName: string;
 }): Promise<TbankInitResult> {
   const { terminalKey, password } = requireCredentials();
   const orderId = formatTbankOrderId(params.paymentId, params.attempt);
   const notificationUrl = absoluteSiteUrl("/api/webhooks/payment/tbank");
-  const returnUrl = absoluteSiteUrl(`/cabinet/pay/${params.registrationId}`);
+  const returnUrl = absoluteSiteUrl(params.returnPath);
 
   const body: Record<string, unknown> = {
     TerminalKey: terminalKey,
@@ -133,12 +133,20 @@ export type TbankCancelResult =
 
 export async function tbankCancel(
   providerPaymentId: string,
+  options?: {
+    amountCents?: number;
+    receipt?: Record<string, unknown>;
+  },
 ): Promise<TbankCancelResult> {
   const { terminalKey, password } = requireCredentials();
   const body: Record<string, unknown> = {
     TerminalKey: terminalKey,
     PaymentId: providerPaymentId,
   };
+  if (options?.amountCents != null) {
+    body.Amount = options.amountCents;
+    if (options.receipt) body.Receipt = options.receipt;
+  }
   body.Token = signTbankRequest(body, password);
   try {
     const res = await postTbankApi("Cancel", body, getTbankApiBaseUrl());

@@ -86,7 +86,11 @@ export async function handleTbankPaymentNotification(
   if (!pay || pay.provider !== "tbank") {
     return okResponse();
   }
-  if (amount !== undefined && amount !== pay.amountCents) {
+  if (
+    amount !== undefined &&
+    amount !== pay.amountCents &&
+    status !== "PARTIAL_REFUNDED"
+  ) {
     console.warn(
       "[tbank webhook] amount mismatch",
       paymentId,
@@ -101,6 +105,7 @@ export async function handleTbankPaymentNotification(
     webhookPayload: body,
     providerPaymentId,
     bankReportedSuccess,
+    bankAmount: amount,
   });
 
   const confirmHandledElsewhere =

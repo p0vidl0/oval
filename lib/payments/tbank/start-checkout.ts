@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { payments } from "@/lib/db/schema";
 import { isTbankPaymentProvider } from "@/lib/payments/config";
+import type { PaymentPurpose } from "@/lib/payments/purpose";
 import { tbankInit } from "@/lib/payments/tbank/client";
 import { isTbankConfigured } from "@/lib/payments/tbank/config";
 import {
@@ -9,7 +10,6 @@ import {
   isTbankInitInFlight,
   TBANK_INIT_BUSY_MESSAGE,
 } from "@/lib/payments/tbank/init-lock";
-import { formatTbankTrainingItemName } from "@/lib/payments/tbank/item-name";
 import { nextTbankAttempt } from "@/lib/payments/tbank/order-id";
 import {
   isReusableTbankCheckout,
@@ -90,9 +90,7 @@ async function prepareTbankCheckout(paymentId: string): Promise<PrepareResult> {
 
 export async function startTbankCheckout(params: {
   paymentId: string;
-  registrationId: string;
-  trainingTitle: string;
-  trainingStartsAt: Date;
+  purpose: PaymentPurpose;
   amountCents: number;
   receiptContact: ReceiptContact;
 }): Promise<StartTbankCheckoutResult> {
@@ -112,18 +110,14 @@ export async function startTbankCheckout(params: {
   }
 
   const { paymentId, attempt, baseMeta, reservedMeta } = prepared;
-  const itemLabel = formatTbankTrainingItemName(
-    params.trainingTitle,
-    params.trainingStartsAt,
-  );
   const init = await tbankInit({
     paymentId,
     attempt,
     amountCents: params.amountCents,
-    description: `Оплата тренировки: ${itemLabel}`,
-    registrationId: params.registrationId,
+    description: params.purpose.description,
+    returnPath: params.purpose.returnPath,
     receiptContact: params.receiptContact,
-    itemName: itemLabel,
+    itemName: params.purpose.receiptItemName,
   });
 
   if (!init.ok) {

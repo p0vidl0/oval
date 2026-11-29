@@ -71,9 +71,11 @@ export default async function CheckoutPage({ params }: Props) {
     }
   }
 
-  const activePayment =
-    (await ensurePaymentForRegistration(registrationId, session.user.id))
-      .payment ?? payment;
+  const refreshed = await ensurePaymentForRegistration(
+    registrationId,
+    session.user.id,
+  );
+  const activePayment = (refreshed.ok ? refreshed.payment : null) ?? payment;
 
   const profileRows = await db
     .select({ email: user.email, phoneNumber: user.phoneNumber })

@@ -33,3 +33,33 @@ export async function applyRegistrationEffects(
     }
   }
 }
+
+/**
+ * Экраны услуг: кабинет, оплаты, велосипеды и — для аренды — тренировка.
+ * `revalidatePath` вне запроса (вебхук, тест) не должен ронять оплату.
+ */
+export async function applyServiceOrderEffects(input?: {
+  sessionIds?: readonly (string | null | undefined)[];
+}) {
+  revalidateQuiet("/cabinet", "layout");
+  revalidateQuiet("/admin/payments");
+  revalidateQuiet("/admin/bikes");
+  for (const sessionId of new Set(input?.sessionIds ?? [])) {
+    if (!sessionId) continue;
+    revalidateQuiet(`/admin/sessions/${sessionId}`);
+    const announcement = await getAnnouncementForSession(sessionId);
+    if (announcement && isPostLive(announcement)) {
+      revalidateQuiet(postPath(announcement.slug, announcement.type));
+    }
+    await publishSessionRegistrationsChanged(sessionId);
+  }
+}
+
+function revalidateQuiet(path: string, type?: "layout") {
+  try {
+    if (type) revalidatePath(path, type);
+    else revalidatePath(path);
+  } catch {
+    // нет контекста запроса Next.js
+  }
+}

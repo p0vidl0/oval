@@ -1,0 +1,310 @@
+import { eq } from "drizzle-orm";
+import { beforeAll, describe, expect, it } from "vitest";
+import { POST } from "@/app/api/webhooks/payment/[provider]/route";
+import {
+  findServiceOrderMergeConflicts,
+  mergeUsers,
+} from "@/lib/auth/merge-users";
+import {
+  createStorageOrder,
+  refundServiceOrder,
+  staffAcceptServicePayment,
+} from "@/lib/bike-services/service";
+import { updateServiceTariff } from "@/lib/bike-services/tariffs";
+import { db } from "@/lib/db/client";
+import { payments, serviceOrders } from "@/lib/db/schema";
+import { ensurePaymentForServiceOrder } from "@/lib/payments/checkout";
+import { confirmPaymentSucceeded } from "@/lib/payments/confirm-payment";
+import { listUserPayments } from "@/lib/payments/queries";
+import { setTbankFetchForTests } from "@/lib/payments/tbank/http";
+import { signTbankRequest } from "@/lib/payments/tbank/token";
+import {
+  seedPublishedAnnouncement,
+  seedRegistration,
+  seedUser,
+} from "./helpers/seed";
+import { useIntegrationDb } from "./helpers/setup";
+
+const run = process.env.OVAL_INTEGRATION === "1" ? describe : describe.skip;
+const nov18 = new Date("2026-11-18T10:00:00+06:00");
+
+run("service payments", () => {
+  useIntegrationDb();
+
+  beforeAll(() => {
+    process.env.TBANK_TERMINAL_KEY = "TestTerminal";
+    process.env.TBANK_PASSWORD = "test-password";
+  });
+
+  it("confirms a service payment from pending and from failed", async () => {
+    await enable("storage");
+    process.env.BIKE_STORAGE_PRICE_RUB = "2000";
+    const userId = await seedUser();
+    const created = await createStorageOrder({
+      userId,
+      month: "2026-11",
+      startDay: 18,
+      now: nov18,
+    });
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    const ensured = await ensurePaymentForServiceOrder(created.orderId, userId);
+    expect(ensured.ok && ensured.payment?.amountCents).toBe(86_700);
+    if (!ensured.ok || !ensured.payment) return;
+
+    await db
+      .update(payments)
+      .set({ status: "failed" })
+      .where(eq(payments.id, ensured.payment.id));
+    const confirmed = await confirmPaymentSucceeded({
+      paymentId: ensured.payment.id,
+      provider: ensured.payment.provider,
+    });
+    expect(confirmed.ok).toBe(true);
+    const [order] = await db
+      .select()
+      .from(serviceOrders)
+      .where(eq(serviceOrders.id, created.orderId));
+    expect(order?.status).toBe("active");
+    const listed = await listUserPayments(userId);
+    expect(listed.some((row) => row.kind === "storage")).toBe(true);
+  });
+
+  it("activates storage from the T-Bank webhook", async () => {
+    await enable("storage");
+    const userId = await seedUser("wh-storage");
+    const created = await createStorageOrder({
+      userId,
+      month: "2026-11",
+      startDay: 1,
+      now: nov18,
+    });
+    if (!created.ok) throw new Error("order");
+    process.env.PAYMENT_PROVIDER = "tbank";
+    const ensured = await ensurePaymentForServiceOrder(created.orderId, userId);
+    process.env.PAYMENT_PROVIDER = "mock";
+    if (!ensured.ok || !ensured.payment) throw new Error("payment");
+    await db
+      .update(payments)
+      .set({ externalId: "424242" })
+      .where(eq(payments.id, ensured.payment.id));
+
+    const body: Record<string, unknown> = {
+      TerminalKey: "TestTerminal",
+      PaymentId: "424242",
+      OrderId: `${ensured.payment.id}-1`,
+      Status: "CONFIRMED",
+      Amount: ensured.payment.amountCents,
+      Success: true,
+    };
+    body.Token = signTbankRequest(body, "test-password");
+    const res = await POST(
+      new Request("http://localhost/api/webhooks/payment/tbank", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+      { params: Promise.resolve({ provider: "tbank" }) },
+    );
+    expect(res.status).toBe(200);
+    const [order] = await db
+      .select()
+      .from(serviceOrders)
+      .where(eq(serviceOrders.id, created.orderId));
+    expect(order?.status).toBe("active");
+  });
+
+  it("sends a partial Cancel with amount and leaves the order when Cancel fails", async () => {
+    await enable("storage");
+    process.env.BIKE_STORAGE_PRICE_RUB = "2000";
+    const userId = await seedUser("partial-bank");
+    const created = await createStorageOrder({
+      userId,
+      month: "2026-11",
+      startDay: 18,
+      now: nov18,
+    });
+    if (!created.ok) throw new Error("order");
+    const ensured = await ensurePaymentForServiceOrder(created.orderId, userId);
+    if (!ensured.ok || !ensured.payment) throw new Error("payment");
+    await db
+      .update(serviceOrders)
+      .set({ status: "active" })
+      .where(eq(serviceOrders.id, created.orderId));
+    await db
+      .update(payments)
+      .set({
+        status: "succeeded",
+        provider: "tbank",
+        method: "online",
+        externalId: "777888999",
+        metadata: { receiptEmail: "rider@oval.local" },
+      })
+      .where(eq(payments.id, ensured.payment.id));
+
+    const calls: Record<string, unknown>[] = [];
+    setTbankFetchForTests(async (_url, init) => {
+      calls.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+      return Response.json({
+        Success: false,
+        ErrorCode: "99",
+        Message: "Отказ",
+      });
+    });
+    const failed = await refundServiceOrder({
+      orderId: created.orderId,
+      actorUserId: userId,
+      mode: "partial",
+      lastDay: "2026-11-24",
+      now: nov18,
+    });
+    expect(failed.ok).toBe(false);
+    const [unchanged] = await db
+      .select()
+      .from(serviceOrders)
+      .where(eq(serviceOrders.id, created.orderId));
+    expect(unchanged).toMatchObject({
+      status: "active",
+      refundedAmountCents: 0,
+    });
+    expect(calls[0]?.Amount).toBe(40_000);
+    const receipt = calls[0]?.Receipt as {
+      Items?: { Name?: string; Amount?: number }[];
+    };
+    expect(receipt.Items?.[0]?.Name).toBe(
+      "Возврат: хранение велосипеда, ноябрь 25–30",
+    );
+    expect(receipt.Items?.[0]?.Amount).toBe(40_000);
+
+    setTbankFetchForTests(async () =>
+      Response.json({
+        Success: true,
+        ErrorCode: "0",
+        Status: "PARTIAL_REFUNDED",
+      }),
+    );
+    const refunded = await refundServiceOrder({
+      orderId: created.orderId,
+      actorUserId: userId,
+      mode: "partial",
+      lastDay: "2026-11-24",
+      now: nov18,
+    });
+    expect(refunded).toMatchObject({ ok: true, amountCents: 40_000 });
+    setTbankFetchForTests(null);
+
+    const again = await refundServiceOrder({
+      orderId: created.orderId,
+      actorUserId: userId,
+      mode: "full",
+      now: nov18,
+    });
+    expect(again.ok).toBe(false);
+
+    const notice: Record<string, unknown> = {
+      TerminalKey: "TestTerminal",
+      PaymentId: "777888999",
+      OrderId: `${ensured.payment.id}-1`,
+      Status: "PARTIAL_REFUNDED",
+      Amount: 40_000,
+      Success: true,
+    };
+    notice.Token = signTbankRequest(notice, "test-password");
+    const res = await POST(
+      new Request("http://localhost/api/webhooks/payment/tbank", {
+        method: "POST",
+        body: JSON.stringify(notice),
+      }),
+      { params: Promise.resolve({ provider: "tbank" }) },
+    );
+    expect(res.status).toBe(200);
+    const [order] = await db
+      .select()
+      .from(serviceOrders)
+      .where(eq(serviceOrders.id, created.orderId));
+    expect(order).toMatchObject({
+      status: "active",
+      refundedAmountCents: 40_000,
+    });
+    expect(order?.periodEndsAt?.toISOString()).toBe("2026-11-24T17:59:59.000Z");
+  });
+
+  it("fully refunds a club bike paid in cash", async () => {
+    await enable("rental");
+    process.env.BIKE_RENTAL_PRICE_RUB = "600";
+    const userId = await seedUser("rental-refund");
+    const coach = await seedUser("rental-coach");
+    const { sessionId } = await seedPublishedAnnouncement();
+    await seedRegistration(userId, sessionId);
+    const accepted = await staffAcceptServicePayment({
+      userId,
+      kind: "rental",
+      sessionId,
+      method: "cash",
+      actorUserId: coach,
+      now: nov18,
+    });
+    expect(accepted.ok).toBe(true);
+    if (!accepted.ok) return;
+    const refunded = await refundServiceOrder({
+      orderId: accepted.orderId,
+      actorUserId: coach,
+      mode: "full",
+      now: nov18,
+    });
+    expect(refunded).toMatchObject({ ok: true, amountCents: 60_000 });
+    const [order] = await db
+      .select()
+      .from(serviceOrders)
+      .where(eq(serviceOrders.id, accepted.orderId));
+    expect(order?.status).toBe("refunded");
+    const [pay] = await db
+      .select()
+      .from(payments)
+      .where(eq(payments.serviceOrderId, accepted.orderId));
+    expect(pay).toMatchObject({
+      status: "cancelled",
+      refundedAmountCents: 60_000,
+    });
+  });
+
+  it("refuses to merge two open storage orders for the same month", async () => {
+    await enable("storage");
+    const sourceId = await seedUser("merge-source-bike");
+    const targetId = await seedUser("merge-target-bike");
+    const month = { month: "2026-11", startDay: 1, now: nov18 };
+    expect((await createStorageOrder({ userId: sourceId, ...month })).ok).toBe(
+      true,
+    );
+    expect((await createStorageOrder({ userId: targetId, ...month })).ok).toBe(
+      true,
+    );
+    expect(
+      await findServiceOrderMergeConflicts(sourceId, targetId),
+    ).toHaveLength(1);
+    await expect(
+      mergeUsers({
+        sourceUserId: sourceId,
+        targetUserId: targetId,
+        performedByUserId: targetId,
+        kind: "self_link",
+        selfService: true,
+      }),
+    ).rejects.toMatchObject({ code: "payment_conflict" });
+    const [sourceOrder] = await db
+      .select()
+      .from(serviceOrders)
+      .where(eq(serviceOrders.userId, sourceId));
+    expect(sourceOrder?.status).toBe("pending");
+  });
+});
+
+async function enable(kind: "storage" | "rental") {
+  const actorUserId = await seedUser("tariff-admin");
+  const updated = await updateServiceTariff({
+    kind,
+    enabled: true,
+    actorUserId,
+  });
+  expect(updated.ok).toBe(true);
+}

@@ -1,4 +1,6 @@
 import { eq } from "drizzle-orm";
+import { applyServiceOrderEffects } from "@/lib/app/effects";
+import { applyBankServiceRefund } from "@/lib/bike-services/service";
 import { db } from "@/lib/db/client";
 import { payments } from "@/lib/db/schema";
 import { confirmPaymentSucceeded } from "@/lib/payments/confirm-payment";
@@ -20,6 +22,7 @@ export async function applyTbankStatusToPayment(
     webhookPayload?: Record<string, unknown>;
     providerPaymentId?: string;
     bankReportedSuccess?: boolean;
+    bankAmount?: number;
   },
 ): Promise<void> {
   if (status === "CONFIRMED" && opts?.bankReportedSuccess === false) {
@@ -46,12 +49,24 @@ export async function applyTbankStatusToPayment(
     });
     return;
   }
-  if (status === "REVERSED") {
+  if (status === "REVERSED" || status === "REFUNDED") {
     const pay = await loadPayment(paymentId);
     if (!pay) return;
-    if (pay.status === "succeeded" && pay.registrationId) {
-      await refundRegistrationAfterProvider(pay.registrationId);
-    } else if (pay.status === "pending" || pay.status === "failed") {
+    if (pay.status === "succeeded") {
+      if (pay.kind === "training" && pay.registrationId) {
+        await refundRegistrationAfterProvider(pay.registrationId);
+      } else if (pay.serviceOrderId && pay.refundedAmountCents === 0) {
+        const applied = await applyBankServiceRefund(pay.serviceOrderId);
+        if (applied) {
+          await applyServiceOrderEffects({
+            sessionIds: applied.sessionId ? [applied.sessionId] : [],
+          });
+        }
+      }
+    } else if (
+      status === "REVERSED" &&
+      (pay.status === "pending" || pay.status === "failed")
+    ) {
       await markPaymentFailed({
         paymentId,
         provider: PROVIDER,
@@ -61,21 +76,33 @@ export async function applyTbankStatusToPayment(
     }
     return;
   }
-  if (status === "REFUNDED") {
-    const pay = await loadPayment(paymentId);
-    if (!pay) return;
-    if (pay.status === "succeeded" && pay.registrationId) {
-      await refundRegistrationAfterProvider(pay.registrationId);
-    }
-    return;
-  }
   if (status === "PARTIAL_REFUNDED") {
     const pay = await loadPayment(paymentId);
     if (!pay) return;
+    const bankAmount = opts?.bankAmount;
+    if (
+      pay.kind !== "training" &&
+      bankAmount !== undefined &&
+      bankAmount !== pay.refundedAmountCents &&
+      bankAmount !== pay.amountCents
+    ) {
+      console.warn(
+        "[tbank] partial refund amount mismatch",
+        pay.id,
+        bankAmount,
+        pay.refundedAmountCents,
+      );
+    }
     await db
       .update(payments)
       .set({
-        metadata: { ...(pay.metadata ?? {}), tbankStatus: status },
+        metadata: {
+          ...(pay.metadata ?? {}),
+          tbankStatus: status,
+          ...(bankAmount !== undefined
+            ? { tbankNotifiedAmount: bankAmount }
+            : {}),
+        },
         updatedAt: new Date(),
       })
       .where(eq(payments.id, pay.id));

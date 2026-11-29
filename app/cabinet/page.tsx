@@ -30,6 +30,7 @@ import {
   formatTimeHm,
   formatTimeRange,
 } from "@/lib/format/datetime";
+import { paymentPurpose } from "@/lib/payments/purpose";
 import { listUserPayments } from "@/lib/payments/queries";
 import { paymentStatusLabel } from "@/lib/payments/status";
 import { pageDocumentTitle } from "@/lib/site/public-origin";
@@ -396,12 +397,30 @@ export default async function CabinetPage({ searchParams }: Props) {
                   Платежи
                 </h2>
                 <ul className="caption nl-cabinet-payments">
-                  {payments.map(({ payment, session: training }) => (
-                    <li key={payment.id}>
-                      <Link href={`/cabinet/payments/${payment.id}`}>
-                        {formatShortListDate(training.startsAt)} ·{" "}
-                        {formatPriceRub(payment.amountCents, payment.currency)}{" "}
-                        · {paymentStatusLabel(payment)}
+                  {payments.map((row) => (
+                    <li key={row.payment.id}>
+                      <Link href={`/cabinet/payments/${row.payment.id}`}>
+                        {row.kind === "training"
+                          ? formatShortListDate(row.session.startsAt)
+                          : paymentPurpose(
+                              row.kind === "storage"
+                                ? {
+                                    kind: "storage",
+                                    orderId: row.order.id,
+                                    periodMonth: row.order.periodMonth ?? "",
+                                  }
+                                : {
+                                    kind: "rental",
+                                    orderId: row.order.id,
+                                    session: row.session,
+                                  },
+                            ).title}{" "}
+                        ·{" "}
+                        {formatPriceRub(
+                          row.payment.amountCents,
+                          row.payment.currency,
+                        )}{" "}
+                        · {paymentStatusLabel(row.payment)}
                       </Link>
                     </li>
                   ))}

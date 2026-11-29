@@ -31,12 +31,10 @@ import {
   storageRefundAmount,
 } from "@/lib/domain/service-order/pricing";
 import { countHeldRentalSeats } from "@/lib/domain/service-order/rental-capacity";
-import {
-  getPaymentProviderId,
-  isTbankPaymentProvider,
-} from "@/lib/payments/config";
-import { tbankCancel } from "@/lib/payments/tbank/client";
-import { isTbankProviderPaymentId } from "@/lib/payments/tbank/payment-id";
+import { markServiceOrderPaid } from "@/lib/payments/mark-paid";
+import { storageRefundItemName } from "@/lib/payments/purpose";
+import { refundProviderPaymentIfNeeded } from "@/lib/payments/refund-with-provider";
+import { buildTbankReceipt } from "@/lib/payments/tbank/receipt";
 import {
   isRegistrationOpen,
   REGISTRATION_BLOCK_MESSAGES,
@@ -231,7 +229,7 @@ export async function staffAcceptServicePayment(
     });
     if (!plan.ok) return plan;
     try {
-      return await database.transaction(async (tx) => {
+      const created = await database.transaction(async (tx) => {
         const tariff = await readTariff(tx, "storage");
         if (!tariff?.enabled) {
           return {
@@ -239,11 +237,9 @@ export async function staffAcceptServicePayment(
             error: "Хранение сейчас не оформляется",
           };
         }
-        return acceptOrder(tx, {
+        const order = await insertPendingStaffOrder(tx, {
           userId: params.userId,
           actorUserId: params.actorUserId,
-          method: params.method,
-          now,
           kind: "storage",
           amountCents: plan.amountCents,
           bikeNote: note,
@@ -253,7 +249,10 @@ export async function staffAcceptServicePayment(
           trainingSessionId: null,
           payload: { month: plan.month, startDay: params.startDay },
         });
+        return { ok: true as const, ...order };
       });
+      if (!created.ok) return created;
+      return finishStaffPayment(created, params.method, params.actorUserId);
     } catch (error) {
       if (isUniqueViolation(error)) {
         return { ok: false, error: "На этот месяц заказ уже есть" };
@@ -263,7 +262,7 @@ export async function staffAcceptServicePayment(
   }
 
   try {
-    return await database.transaction(async (tx) => {
+    const created = await database.transaction(async (tx) => {
       const gate = await prepareRental(tx, {
         userId: params.userId,
         sessionId: params.sessionId,
@@ -271,11 +270,9 @@ export async function staffAcceptServicePayment(
         requireOpenWindow: false,
       });
       if (!gate.ok) return gate;
-      return acceptOrder(tx, {
+      const order = await insertPendingStaffOrder(tx, {
         userId: params.userId,
         actorUserId: params.actorUserId,
-        method: params.method,
-        now,
         kind: "rental",
         amountCents: gate.amountCents,
         bikeNote: null,
@@ -285,7 +282,10 @@ export async function staffAcceptServicePayment(
         trainingSessionId: params.sessionId,
         payload: { sessionId: params.sessionId },
       });
+      return { ok: true as const, ...order };
     });
+    if (!created.ok) return created;
+    return finishStaffPayment(created, params.method, params.actorUserId);
   } catch (error) {
     if (isUniqueViolation(error)) {
       return { ok: false, error: "На эту тренировку аренда уже оформлена" };
@@ -361,8 +361,25 @@ export async function refundServiceOrder(
     .where(eq(payments.serviceOrderId, order.id))
     .limit(1);
   const pay = payRows[0];
-  const bank = await refundProviderIfNeeded(pay, refundCents);
-  if (!bank.ok) return bank;
+  if (pay) {
+    const bank = await refundProviderPaymentIfNeeded(
+      pay.id,
+      params.mode === "partial"
+        ? {
+            amountCents: refundCents,
+            receipt: buildTbankReceipt({
+              itemName: storageRefundItemName(
+                dayAfterKey(params.lastDay),
+                order.periodEndsAt ?? dayAfterKey(params.lastDay),
+              ),
+              amountCents: refundCents,
+              contact: receiptContact(pay.metadata),
+            }),
+          }
+        : undefined,
+    );
+    if (!bank.ok) return bank;
+  }
 
   return database.transaction(async (tx) => {
     const locked = await lockOrder(tx, order.id);
@@ -477,6 +494,58 @@ export async function closeRentalsForSession(
   return closed.length;
 }
 
+/** Банк уже вернул деньги. Полный возврат в БД, без повторного Cancel. */
+export async function applyBankServiceRefund(orderId: string): Promise<{
+  sessionId: string | null;
+} | null> {
+  return database.transaction(async (tx) => {
+    const locked = await lockOrder(tx, orderId);
+    if (!locked || locked.status === "refunded") {
+      return { sessionId: locked?.trainingSessionId ?? null };
+    }
+    if (locked.status !== "active") return null;
+    const now = new Date();
+    await tx
+      .update(serviceOrders)
+      .set({
+        status: "refunded",
+        refundedAmountCents: locked.amountCents,
+        refundedAt: now,
+        updatedAt: now,
+      })
+      .where(eq(serviceOrders.id, locked.id));
+    const payRows = await tx
+      .select()
+      .from(payments)
+      .where(eq(payments.serviceOrderId, locked.id))
+      .limit(1);
+    const pay = payRows[0];
+    if (pay) {
+      await tx
+        .update(payments)
+        .set({
+          status: "cancelled",
+          refundedAmountCents: locked.amountCents,
+          updatedAt: now,
+        })
+        .where(eq(payments.id, pay.id));
+    }
+    await insertServiceOrderEvents(tx, [
+      {
+        orderId: locked.id,
+        kind: "refunded",
+        actorUserId: null,
+        payload: {
+          amountCents: locked.amountCents,
+          source: "provider",
+          paymentId: pay?.id ?? null,
+        },
+      },
+    ]);
+    return { sessionId: locked.trainingSessionId };
+  });
+}
+
 function planStorage(params: { month: string; startDay: number; now: Date }):
   | {
       ok: true;
@@ -586,13 +655,11 @@ async function prepareRental(
   return { ok: true, amountCents: readBikeRentalPriceCents() };
 }
 
-async function acceptOrder(
+async function insertPendingStaffOrder(
   tx: Tx,
   params: {
     userId: string;
     actorUserId: string;
-    method: OnsiteMethod;
-    now: Date;
     kind: "storage" | "rental";
     amountCents: number;
     bikeNote: string | null;
@@ -602,15 +669,13 @@ async function acceptOrder(
     trainingSessionId: string | null;
     payload: Record<string, unknown>;
   },
-): Promise<Result<{ orderId: string; amountCents: number }>> {
+): Promise<{ orderId: string; amountCents: number }> {
   const orderId = crypto.randomUUID();
-  const paymentId = crypto.randomUUID();
-  const provider = getPaymentProviderId();
   await tx.insert(serviceOrders).values({
     id: orderId,
     userId: params.userId,
     kind: params.kind,
-    status: "active",
+    status: "pending",
     periodMonth: params.periodMonth,
     periodStartsAt: params.periodStartsAt,
     periodEndsAt: params.periodEndsAt,
@@ -620,22 +685,6 @@ async function acceptOrder(
     bikeNote: params.bikeNote,
     source: "staff",
   });
-  await tx.insert(payments).values({
-    id: paymentId,
-    userId: params.userId,
-    serviceOrderId: orderId,
-    kind: params.kind,
-    amountCents: params.amountCents,
-    currency: "RUB",
-    status: "succeeded",
-    provider,
-    method: params.method,
-    externalId: isTbankPaymentProvider()
-      ? null
-      : `${provider}_${paymentId.slice(0, 8)}`,
-    paidAt: params.now,
-    metadata: { source: "admin_onsite" },
-  });
   await insertServiceOrderEvents(tx, [
     {
       orderId,
@@ -643,60 +692,39 @@ async function acceptOrder(
       actorUserId: params.actorUserId,
       payload: { ...params.payload, source: "staff" },
     },
-    {
-      orderId,
-      kind: "payment_succeeded",
-      actorUserId: params.actorUserId,
-      payload: {
-        paymentId,
-        amountCents: params.amountCents,
-        method: params.method,
-        source: "admin_onsite",
-      },
-    },
   ]);
-  return { ok: true, orderId, amountCents: params.amountCents };
+  return { orderId, amountCents: params.amountCents };
 }
 
-async function refundProviderIfNeeded(
-  pay:
-    | {
-        provider: string;
-        method: string;
-        status: string;
-        externalId: string | null;
-        amountCents: number;
-      }
-    | undefined,
-  refundCents: number,
-): Promise<{ ok: true } | { ok: false; error: string }> {
-  if (
-    !pay ||
-    pay.provider !== "tbank" ||
-    pay.method !== "online" ||
-    pay.status !== "succeeded" ||
-    !isTbankProviderPaymentId(pay.externalId)
-  ) {
-    return { ok: true };
-  }
-  if (refundCents !== pay.amountCents) {
-    return {
-      ok: false,
-      error: "Частичный возврат онлайн-оплаты пока нельзя оформить",
-    };
-  }
-  const externalId = pay.externalId;
-  if (!externalId) return { ok: true };
-  try {
-    const cancel = await tbankCancel(externalId);
-    if (!cancel.ok) return { ok: false, error: cancel.error };
-    return { ok: true };
-  } catch (error) {
-    return {
-      ok: false,
-      error: error instanceof Error ? error.message : "Ошибка Cancel",
-    };
-  }
+async function finishStaffPayment(
+  created: { orderId: string; amountCents: number },
+  method: OnsiteMethod,
+  actorUserId: string,
+): Promise<Result<{ orderId: string; amountCents: number }>> {
+  const paid = await markServiceOrderPaid({
+    orderId: created.orderId,
+    method,
+    actorUserId,
+  });
+  if (!paid.ok) return paid;
+  return { ok: true, ...created };
+}
+
+function receiptContact(metadata: Record<string, unknown> | null | undefined) {
+  return {
+    email:
+      typeof metadata?.receiptEmail === "string"
+        ? metadata.receiptEmail
+        : undefined,
+    phone:
+      typeof metadata?.receiptPhone === "string"
+        ? metadata.receiptPhone
+        : undefined,
+  };
+}
+
+function dayAfterKey(dayKey: string): Date {
+  return new Date(Date.parse(`${dayKey}T00:00:00+06:00`) + 86_400_000);
 }
 
 async function readTariff(tx: Tx, kind: "storage" | "rental") {

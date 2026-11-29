@@ -15,6 +15,7 @@ import {
 import { insertRegistrationEvents } from "@/lib/domain/registration/events";
 import { livePostCondition } from "@/lib/feed/publication";
 import { allocatePostSlug, instantForNewPostSlug } from "@/lib/feed/slug";
+import { getPaymentByRegistrationId } from "@/lib/payments/checkout";
 import { refundRegistrationInTx } from "@/lib/payments/refund-registration-db";
 import { refundProviderPaymentIfNeeded } from "@/lib/payments/refund-with-provider";
 
@@ -512,9 +513,12 @@ export async function refundRegistration(params: {
   registrationId: string;
   actorUserId: string | null;
 }): Promise<{ sessionId: string }> {
-  const bank = await refundProviderPaymentIfNeeded(params.registrationId);
-  if (!bank.ok) {
-    fail(bank.error);
+  const pay = await getPaymentByRegistrationId(params.registrationId);
+  if (pay) {
+    const bank = await refundProviderPaymentIfNeeded(pay.id);
+    if (!bank.ok) {
+      fail(bank.error);
+    }
   }
   const sessionId = await db.transaction((tx) =>
     refundRegistrationInTx(tx, params.registrationId, params.actorUserId),

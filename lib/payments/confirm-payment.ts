@@ -1,10 +1,13 @@
 import { and, eq } from "drizzle-orm";
 import { recordServerEvent } from "@/lib/analytics/record-event";
+import { applyServiceOrderEffects } from "@/lib/app/effects";
+import { insertServiceOrderEvents } from "@/lib/bike-services/events";
 import { db } from "@/lib/db/client";
 import {
   payments,
   paymentWebhookDeliveries,
   registrations,
+  serviceOrders,
 } from "@/lib/db/schema";
 import { insertRegistrationEvents } from "@/lib/domain/registration/events";
 import { publishSessionRegistrationsChanged } from "@/lib/realtime/publish-session-registrations-changed";
@@ -65,7 +68,7 @@ export async function confirmPaymentSucceeded(params: {
   }
 
   const now = new Date();
-  const registrationId = payment.registrationId;
+  let rentalSessionId: string | null = null;
 
   await db.transaction(async (tx) => {
     if (params.webhookDeliveryId) {
@@ -93,64 +96,119 @@ export async function confirmPaymentSucceeded(params: {
       })
       .where(eq(payments.id, payment.id));
 
-    // Платёж услуги не трогает запись: заказ активируется отдельно.
-    if (!registrationId) return;
+    if (payment.kind === "training" && payment.registrationId) {
+      const updated = await tx
+        .update(registrations)
+        .set({ paymentState: "paid", updatedAt: now })
+        .where(
+          and(
+            eq(registrations.id, payment.registrationId),
+            eq(registrations.status, "active"),
+            eq(registrations.paymentState, "due"),
+          ),
+        )
+        .returning({ sessionId: registrations.trainingSessionId });
+      if (updated[0]) {
+        await insertRegistrationEvents(tx, [
+          {
+            registrationId: payment.registrationId,
+            sessionId: updated[0].sessionId,
+            kind: "payment_succeeded",
+            payload: {
+              paymentId: payment.id,
+              amountCents: payment.amountCents,
+              source: params.source ?? "webhook",
+              method: params.method ?? payment.method,
+            },
+            actorUserId: params.actorUserId ?? null,
+          },
+        ]);
+      }
+      return;
+    }
 
+    if (!payment.serviceOrderId) return;
     const updated = await tx
-      .update(registrations)
-      .set({ paymentState: "paid", updatedAt: now })
+      .update(serviceOrders)
+      .set({ status: "active", updatedAt: now })
       .where(
         and(
-          eq(registrations.id, registrationId),
-          eq(registrations.status, "active"),
-          eq(registrations.paymentState, "due"),
+          eq(serviceOrders.id, payment.serviceOrderId),
+          eq(serviceOrders.status, "pending"),
         ),
       )
-      .returning({ sessionId: registrations.trainingSessionId });
-    if (updated[0]) {
-      await insertRegistrationEvents(tx, [
-        {
-          registrationId,
-          sessionId: updated[0].sessionId,
-          kind: "payment_succeeded",
-          payload: {
-            paymentId: payment.id,
-            amountCents: payment.amountCents,
-            source: params.source ?? "webhook",
-            method: params.method ?? payment.method,
-          },
-          actorUserId: params.actorUserId ?? null,
+      .returning({
+        id: serviceOrders.id,
+        trainingSessionId: serviceOrders.trainingSessionId,
+      });
+    const order = updated[0];
+    if (!order) return;
+    rentalSessionId = order.trainingSessionId;
+    await insertServiceOrderEvents(tx, [
+      {
+        orderId: order.id,
+        kind: "payment_succeeded",
+        payload: {
+          paymentId: payment.id,
+          amountCents: payment.amountCents,
+          source: params.source ?? "webhook",
+          method: params.method ?? payment.method,
         },
-      ]);
-    }
+        actorUserId: params.actorUserId ?? null,
+      },
+    ]);
   });
 
-  const regRows = registrationId
-    ? await db
-        .select({ sessionId: registrations.trainingSessionId })
-        .from(registrations)
-        .where(eq(registrations.id, registrationId))
-        .limit(1)
-    : [];
-  const sessionId = regRows[0]?.sessionId;
-  if (sessionId) {
-    await publishSessionRegistrationsChanged(sessionId);
+  if (payment.kind === "training" && payment.registrationId) {
+    const regRows = await db
+      .select({ sessionId: registrations.trainingSessionId })
+      .from(registrations)
+      .where(eq(registrations.id, payment.registrationId))
+      .limit(1);
+    const sessionId = regRows[0]?.sessionId;
+    if (sessionId) {
+      await publishSessionRegistrationsChanged(sessionId);
+    }
+    await recordPaymentSuccess(payment, {
+      path: `/cabinet/pay/${payment.registrationId}`,
+      registrationId: payment.registrationId,
+      sessionId,
+    });
+  } else if (payment.serviceOrderId) {
+    await applyServiceOrderEffects({
+      sessionIds: rentalSessionId ? [rentalSessionId] : [],
+    });
+    await recordPaymentSuccess(payment, {
+      path: `/cabinet/pay/service/${payment.serviceOrderId}`,
+      sessionId: rentalSessionId,
+    });
   }
 
+  return { ok: true, alreadyProcessed: false, paymentId: payment.id };
+}
+
+async function recordPaymentSuccess(
+  payment: { id: string; amountCents: number },
+  extra: {
+    path: string;
+    registrationId?: string;
+    sessionId?: string | null;
+  },
+) {
   try {
     await recordServerEvent({
       name: "payment_success",
-      path: registrationId ? `/cabinet/pay/${registrationId}` : "/cabinet",
+      path: extra.path,
       props: {
         paymentId: payment.id,
-        ...(registrationId ? { registrationId } : {}),
-        sessionId,
+        ...(extra.registrationId
+          ? { registrationId: extra.registrationId }
+          : {}),
+        sessionId: extra.sessionId ?? undefined,
         amountCents: payment.amountCents,
       },
     });
   } catch {
     // аналитика не должна влиять на приём оплаты
   }
-
-  return { ok: true, alreadyProcessed: false, paymentId: payment.id };
 }

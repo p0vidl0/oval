@@ -1,11 +1,87 @@
 import { eq } from "drizzle-orm";
 import { db } from "@/lib/db/client";
-import { payments, registrations, trainingSessions } from "@/lib/db/schema";
+import {
+  payments,
+  registrations,
+  serviceOrders,
+  trainingSessions,
+} from "@/lib/db/schema";
+import { isPendingStorageLapsed } from "@/lib/domain/service-order/pricing";
 import {
   getPaymentProviderId,
   isTbankPaymentProvider,
 } from "@/lib/payments/config";
 import { resetPaymentForRetry } from "@/lib/payments/reset-payment";
+
+type PaymentRow = typeof payments.$inferSelect;
+
+export type EnsurePaymentInput = {
+  userId: string;
+  amountCents: number;
+  currency: string;
+} & (
+  | { kind: "training"; registrationId: string }
+  | { kind: "storage" | "rental"; serviceOrderId: string }
+);
+
+/** Создаёт или находит один платёж покупки. Правила записи и заказа — в обёртках. */
+export async function ensurePayment(
+  input: EnsurePaymentInput,
+): Promise<{ ok: true; payment: PaymentRow } | { ok: false; error: string }> {
+  const existing =
+    input.kind === "training"
+      ? await getPaymentByRegistrationId(input.registrationId)
+      : await getPaymentByServiceOrderId(input.serviceOrderId);
+  if (!existing) {
+    const provider = getPaymentProviderId();
+    const id = crypto.randomUUID();
+    const externalId = isTbankPaymentProvider()
+      ? null
+      : `${provider}_${id.slice(0, 8)}`;
+    await db
+      .insert(payments)
+      .values(paymentsInsert(input, id, provider, externalId));
+    const created =
+      input.kind === "training"
+        ? await getPaymentByRegistrationId(input.registrationId)
+        : await getPaymentByServiceOrderId(input.serviceOrderId);
+    if (!created) {
+      return { ok: false, error: "Не удалось создать платёж" };
+    }
+    return { ok: true, payment: created };
+  }
+  if (existing.status === "pending" || existing.status === "failed") {
+    return { ok: true, payment: existing };
+  }
+  // Покупка ждёт оплаты, а платёж остался от возврата
+  // (строки, перезаписанные до частичного unique; см. reset-payment.ts).
+  const payment = await resetPaymentForRetry(db, existing, {
+    amountCents: input.amountCents,
+    currency: input.currency,
+  });
+  return { ok: true, payment };
+}
+
+function paymentsInsert(
+  input: EnsurePaymentInput,
+  id: string,
+  provider: string,
+  externalId: string | null,
+) {
+  return {
+    id,
+    userId: input.userId,
+    kind: input.kind,
+    amountCents: input.amountCents,
+    currency: input.currency,
+    status: "pending" as const,
+    provider,
+    externalId,
+    ...(input.kind === "training"
+      ? { registrationId: input.registrationId }
+      : { serviceOrderId: input.serviceOrderId }),
+  };
+}
 
 export async function getRegistrationWithSession(registrationId: string) {
   const rows = await db
@@ -28,6 +104,15 @@ export async function getPaymentByRegistrationId(registrationId: string) {
     .select()
     .from(payments)
     .where(eq(payments.registrationId, registrationId))
+    .limit(1);
+  return rows[0] ?? null;
+}
+
+export async function getPaymentByServiceOrderId(serviceOrderId: string) {
+  const rows = await db
+    .select()
+    .from(payments)
+    .where(eq(payments.serviceOrderId, serviceOrderId))
     .limit(1);
   return rows[0] ?? null;
 }
@@ -80,44 +165,78 @@ export async function ensurePaymentForRegistration(
     return { ok: false as const, error: "Запись недоступна для оплаты" };
   }
 
-  let payment = await getPaymentByRegistrationId(registrationId);
-  if (!payment) {
-    const provider = getPaymentProviderId();
-    const id = crypto.randomUUID();
-    const externalId = isTbankPaymentProvider()
-      ? null
-      : `${provider}_${id.slice(0, 8)}`;
-    await db.insert(payments).values({
-      id,
-      userId: registration.userId,
-      registrationId: registration.id,
-      kind: "training",
-      amountCents: session.priceCents,
-      currency: session.currency,
-      status: "pending",
-      provider,
-      externalId,
-    });
-    const created = await getPaymentByRegistrationId(registrationId);
-    if (!created) {
-      return { ok: false as const, error: "Не удалось создать платёж" };
-    }
-    payment = created;
-  } else if (payment.status !== "pending" && payment.status !== "failed") {
-    // Запись ждёт оплаты, а платёж остался от возврата или переноса
-    // (строки, перезаписанные до частичного unique; см. reset-payment.ts).
-    // `failed` не трогаем — показываем отказ и новую попытку по кнопке.
-    payment = await resetPaymentForRetry(db, payment, {
-      amountCents: session.priceCents,
-      currency: session.currency,
-    });
-  }
+  const ensured = await ensurePayment({
+    kind: "training",
+    registrationId: registration.id,
+    userId: registration.userId,
+    amountCents: session.priceCents,
+    currency: session.currency,
+  });
+  if (!ensured.ok) return ensured;
 
   return {
     ok: true as const,
     registration,
     session,
-    payment,
+    payment: ensured.payment,
     free: false,
+  };
+}
+
+/** Неоплаченный заказ можно оплатить, даже если тариф уже выключили. */
+export async function ensurePaymentForServiceOrder(
+  orderId: string,
+  userId: string,
+  now = new Date(),
+) {
+  const rows = await db
+    .select({
+      order: serviceOrders,
+      session: trainingSessions,
+    })
+    .from(serviceOrders)
+    .leftJoin(
+      trainingSessions,
+      eq(serviceOrders.trainingSessionId, trainingSessions.id),
+    )
+    .where(eq(serviceOrders.id, orderId))
+    .limit(1);
+  const row = rows[0];
+  if (!row || row.order.userId !== userId) {
+    return { ok: false as const, error: "Заказ не найден" };
+  }
+  const { order, session } = row;
+  if (order.status === "active") {
+    return {
+      ok: true as const,
+      order,
+      session,
+      payment: null,
+      alreadyPaid: true as const,
+    };
+  }
+  if (order.status !== "pending" || isPendingStorageLapsed(order, now)) {
+    return { ok: false as const, error: "Заказ недоступен для оплаты" };
+  }
+  if (order.currency !== "RUB" && isTbankPaymentProvider()) {
+    return {
+      ok: false as const,
+      error: "Онлайн-оплата доступна только в рублях",
+    };
+  }
+  const ensured = await ensurePayment({
+    kind: order.kind,
+    serviceOrderId: order.id,
+    userId: order.userId,
+    amountCents: order.amountCents,
+    currency: order.currency,
+  });
+  if (!ensured.ok) return ensured;
+  return {
+    ok: true as const,
+    order,
+    session,
+    payment: ensured.payment,
+    alreadyPaid: false as const,
   };
 }

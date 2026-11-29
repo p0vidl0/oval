@@ -7,6 +7,7 @@ import { db } from "@/lib/db/client";
 import { user } from "@/lib/db/schema";
 import { ensurePaymentForRegistration } from "@/lib/payments/checkout";
 import { isTbankPaymentProvider } from "@/lib/payments/config";
+import { paymentPurpose } from "@/lib/payments/purpose";
 import { startTbankCheckout } from "@/lib/payments/tbank/start-checkout";
 
 function normalizePhone(raw: string): string | undefined {
@@ -40,7 +41,10 @@ export async function beginOnlinePaymentAction(formData: FormData): Promise<{
     session.user.id,
   );
   if (!checkout.ok || !checkout.payment) {
-    return { ok: false, error: checkout.error ?? "Запись недоступна" };
+    return {
+      ok: false,
+      error: !checkout.ok ? checkout.error : "Запись недоступна",
+    };
   }
 
   if (!isTbankPaymentProvider()) {
@@ -78,9 +82,11 @@ export async function beginOnlinePaymentAction(formData: FormData): Promise<{
 
   const started = await startTbankCheckout({
     paymentId: checkout.payment.id,
-    registrationId,
-    trainingTitle: checkout.session.title,
-    trainingStartsAt: checkout.session.startsAt,
+    purpose: paymentPurpose({
+      kind: "training",
+      registrationId,
+      session: checkout.session,
+    }),
     amountCents: checkout.payment.amountCents,
     receiptContact: { email, phone },
   });

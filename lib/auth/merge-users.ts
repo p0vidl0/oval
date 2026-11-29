@@ -5,6 +5,7 @@ import { db } from "@/lib/db/client";
 import {
   payments,
   registrations,
+  serviceOrders,
   type UserMergeSnapshot,
   userMerges,
 } from "@/lib/db/schema";
@@ -99,6 +100,47 @@ export async function findMergePaymentConflicts(
   return conflicts;
 }
 
+const OPEN_SERVICE_STATUSES = ["pending", "active"] as const;
+
+/** Незакрытое хранение за один месяц или аренда на одну тренировку у обоих. */
+export async function findServiceOrderMergeConflicts(
+  sourceUserId: string,
+  targetUserId: string,
+) {
+  const [sourceOrders, targetOrders] = await Promise.all([
+    db
+      .select()
+      .from(serviceOrders)
+      .where(
+        and(
+          eq(serviceOrders.userId, sourceUserId),
+          inArray(serviceOrders.status, [...OPEN_SERVICE_STATUSES]),
+        ),
+      ),
+    db
+      .select()
+      .from(serviceOrders)
+      .where(
+        and(
+          eq(serviceOrders.userId, targetUserId),
+          inArray(serviceOrders.status, [...OPEN_SERVICE_STATUSES]),
+        ),
+      ),
+  ]);
+  const targetKeys = new Set(targetOrders.map(serviceOrderKey));
+  return sourceOrders.filter((order) => targetKeys.has(serviceOrderKey(order)));
+}
+
+function serviceOrderKey(order: {
+  kind: string;
+  periodMonth: string | null;
+  trainingSessionId: string | null;
+}): string {
+  return order.kind === "storage"
+    ? `storage:${order.periodMonth}`
+    : `rental:${order.trainingSessionId}`;
+}
+
 export type MergeUsersInput = {
   sourceUserId: string;
   targetUserId: string;
@@ -123,6 +165,16 @@ export async function mergeUsers(input: MergeUsersInput): Promise<string> {
   if (conflicts.length > 0) {
     throw new MergeUsersError(
       "У обоих аккаунтов есть оплата за одну тренировку. Обратитесь к администратору.",
+      "payment_conflict",
+    );
+  }
+  const serviceConflicts = await findServiceOrderMergeConflicts(
+    input.sourceUserId,
+    input.targetUserId,
+  );
+  if (serviceConflicts.length > 0) {
+    throw new MergeUsersError(
+      "У обоих аккаунтов есть незакрытый заказ на одну услугу. Обратитесь к администратору.",
       "payment_conflict",
     );
   }
@@ -270,6 +322,11 @@ export async function mergeUsers(input: MergeUsersInput): Promise<string> {
         .where(eq(payments.id, pay.id));
       snapshot.movedPaymentIds?.push(pay.id);
     }
+
+    await tx
+      .update(serviceOrders)
+      .set({ userId: target.id, updatedAt: new Date() })
+      .where(eq(serviceOrders.userId, source.id));
 
     const sourceAccounts = await tx
       .select()

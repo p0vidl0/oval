@@ -1,7 +1,15 @@
 import { eq } from "drizzle-orm";
 import { db } from "@/lib/db/client";
-import { payments, registrations, trainingSessions } from "@/lib/db/schema";
-import { getPaymentByRegistrationId } from "@/lib/payments/checkout";
+import {
+  payments,
+  registrations,
+  serviceOrders,
+  trainingSessions,
+} from "@/lib/db/schema";
+import {
+  ensurePayment,
+  getPaymentByRegistrationId,
+} from "@/lib/payments/checkout";
 import {
   getPaymentProviderId,
   isTbankPaymentProvider,
@@ -94,5 +102,46 @@ export async function markRegistrationPaid(params: {
   if (!result.ok) {
     return { ok: false as const, error: result.error };
   }
+  return { ok: true as const, already: false as const };
+}
+
+/** Наличные или перевод по уже созданному заказу услуги. */
+export async function markServiceOrderPaid(params: {
+  orderId: string;
+  method: OnsitePaymentMethod;
+  actorUserId: string;
+}) {
+  const rows = await db
+    .select()
+    .from(serviceOrders)
+    .where(eq(serviceOrders.id, params.orderId))
+    .limit(1);
+  const order = rows[0];
+  if (!order) return { ok: false as const, error: "Заказ не найден" };
+  if (order.status === "active") {
+    return { ok: true as const, already: true as const };
+  }
+  if (order.status !== "pending") {
+    return { ok: false as const, error: "Заказ недоступен для оплаты" };
+  }
+  const ensured = await ensurePayment({
+    kind: order.kind,
+    serviceOrderId: order.id,
+    userId: order.userId,
+    amountCents: order.amountCents,
+    currency: order.currency,
+  });
+  if (!ensured.ok) return ensured;
+  const result = await confirmPaymentSucceeded({
+    paymentId: ensured.payment.id,
+    provider: ensured.payment.provider,
+    externalId: ensured.payment.externalId ?? undefined,
+    webhookDeliveryId: `admin_onsite-${params.actorUserId}-${Date.now()}`,
+    webhookPayload: { source: "admin_onsite", userId: params.actorUserId },
+    source: "admin_onsite",
+    actorUserId: params.actorUserId,
+    method: params.method,
+  });
+  if (!result.ok) return { ok: false as const, error: result.error };
   return { ok: true as const, already: false as const };
 }

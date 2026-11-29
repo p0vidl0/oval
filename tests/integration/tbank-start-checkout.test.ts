@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { db } from "@/lib/db/client";
 import { payments } from "@/lib/db/schema";
+import { paymentPurpose } from "@/lib/payments/purpose";
 import { setTbankFetchForTests } from "@/lib/payments/tbank/http";
 import { TBANK_INIT_BUSY_MESSAGE } from "@/lib/payments/tbank/init-lock";
 import { startTbankCheckout } from "@/lib/payments/tbank/start-checkout";
@@ -17,6 +18,14 @@ const run = process.env.OVAL_INTEGRATION === "1" ? describe : describe.skip;
 
 const receipt = { email: "pay@test.example" };
 const defaultTrainingStartsAt = new Date("2027-01-15T18:00:00.000Z");
+
+function trainingPurpose(registrationId: string, title: string) {
+  return paymentPurpose({
+    kind: "training",
+    registrationId,
+    session: { id: "session", title, startsAt: defaultTrainingStartsAt },
+  });
+}
 
 function mockInitSuccess(paymentIdSuffix: string) {
   setTbankFetchForTests(async (url, init) => {
@@ -70,9 +79,7 @@ run("tbank start checkout", () => {
 
     const first = await startTbankCheckout({
       paymentId,
-      registrationId: regId,
-      trainingTitle: title,
-      trainingStartsAt: defaultTrainingStartsAt,
+      purpose: trainingPurpose(regId, title),
       amountCents: 5000,
       receiptContact: receipt,
     });
@@ -88,9 +95,7 @@ run("tbank start checkout", () => {
     mockInitSuccess("001");
     const second = await startTbankCheckout({
       paymentId,
-      registrationId: regId,
-      trainingTitle: title,
-      trainingStartsAt: defaultTrainingStartsAt,
+      purpose: trainingPurpose(regId, title),
       amountCents: 5000,
       receiptContact: receipt,
     });
@@ -133,9 +138,7 @@ run("tbank start checkout", () => {
 
     const params = {
       paymentId,
-      registrationId: regId,
-      trainingTitle: title,
-      trainingStartsAt: defaultTrainingStartsAt,
+      purpose: trainingPurpose(regId, title),
       amountCents: 6000,
       receiptContact: receipt,
     };
@@ -187,9 +190,7 @@ run("tbank start checkout", () => {
 
     const params = {
       paymentId,
-      registrationId: regId,
-      trainingTitle: title,
-      trainingStartsAt: defaultTrainingStartsAt,
+      purpose: trainingPurpose(regId, title),
       amountCents: 7000,
       receiptContact: receipt,
     };
@@ -229,9 +230,7 @@ run("tbank start checkout", () => {
     mockInitSuccess("fail-retry");
     const result = await startTbankCheckout({
       paymentId,
-      registrationId: regId,
-      trainingTitle: title,
-      trainingStartsAt: defaultTrainingStartsAt,
+      purpose: trainingPurpose(regId, title),
       amountCents: 8000,
       receiptContact: receipt,
     });
