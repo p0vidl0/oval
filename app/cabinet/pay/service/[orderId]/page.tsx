@@ -113,12 +113,6 @@ export default async function ServiceCheckoutPage({ params }: Props) {
               <dd>{period}</dd>
             </div>
           ) : null}
-          {order.bikeNote ? (
-            <div>
-              <dt className="nl-label">Как узнать велосипед</dt>
-              <dd>{order.bikeNote}</dd>
-            </div>
-          ) : null}
           {training ? (
             <div>
               <dt className="nl-label">Тренировка</dt>

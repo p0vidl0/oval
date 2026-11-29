@@ -188,7 +188,7 @@ feed_posts        -- type, title, body, published_at, status (draft|published|un
 registrations     -- user_id, training_session_id, status (pending_payment|paid|cancelled|refunded|transferred), cancelled_by, created_at
 payments          -- kind training|storage|rental, registration_id или service_order_id, amount, refunded_amount_cents, status, provider_ref
 service_tariffs   -- storage|rental, enabled, rental_capacity
-service_orders    -- user, kind, status, period или training_session_id, amount, bike_note
+service_orders    -- user, kind, status, period или training_session_id, amount
 service_order_events
 
 bot_channels

@@ -1048,10 +1048,6 @@ html {
   gap: var(--space-2);
 }
 
-.nl-cabinet-bike__note {
-  margin-top: var(--space-5);
-}
-
 .nl-bike-choices {
   margin: 0;
   padding: 0;

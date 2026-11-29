@@ -115,7 +115,6 @@ export default async function AdminBikesPage({ searchParams }: Props) {
                 <th>Период</th>
                 <th>Статус</th>
                 <th>Сумма</th>
-                <th>Велосипед</th>
                 <th>Действия</th>
               </tr>
             </thead>
@@ -138,7 +137,6 @@ export default async function AdminBikesPage({ searchParams }: Props) {
                   <td className="nl-mono">
                     {formatPriceRub(row.order.amountCents, row.order.currency)}
                   </td>
-                  <td>{row.order.bikeNote ?? "—"}</td>
                   <td>
                     <AdminServiceOrderRowActions
                       orderId={row.order.id}

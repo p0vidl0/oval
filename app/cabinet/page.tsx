@@ -185,7 +185,7 @@ export default async function CabinetPage({ searchParams }: Props) {
 
         <div className="nl-cabinet-layout">
           <div className="nl-cabinet-main">
-            <BikeServicesPanel bike={bike} now={now} />
+            <BikeServicesPanel bike={bike} />
             <section className="nl-cabinet-section">
               <h2 className="nl-display nl-cabinet-section__title">
                 Ближайшие записи

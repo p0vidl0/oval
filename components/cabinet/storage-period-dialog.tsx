@@ -23,12 +23,10 @@ export function StoragePeriodDialog({
   choices,
   monthPriceCents,
   triggerLabel,
-  defaultBikeNote,
 }: {
   choices: StoragePeriodChoice[];
   monthPriceCents: number;
   triggerLabel: string;
-  defaultBikeNote: string;
 }) {
   const [open, setOpen] = useState(false);
   const close = useCallback(() => setOpen(false), []);
@@ -47,7 +45,6 @@ export function StoragePeriodDialog({
         <StoragePeriodDialogPanel
           choices={choices}
           monthPriceCents={monthPriceCents}
-          defaultBikeNote={defaultBikeNote}
           onClose={close}
         />
       ) : null}
@@ -58,16 +55,13 @@ export function StoragePeriodDialog({
 function StoragePeriodDialogPanel({
   choices,
   monthPriceCents,
-  defaultBikeNote,
   onClose,
 }: {
   choices: StoragePeriodChoice[];
   monthPriceCents: number;
-  defaultBikeNote: string;
   onClose: () => void;
 }) {
   const titleId = useId();
-  const noteId = useId();
   const partial = choices.find((choice) => choice.key === "current-partial");
   const [selectedKey, setSelectedKey] = useState(choices[0]?.key ?? "next");
   const [startDay, setStartDay] = useState(
@@ -179,16 +173,6 @@ function StoragePeriodDialogPanel({
           >
             {phrase ?? "Выберите день этого месяца"}
           </p>
-          <label className="nl-label" htmlFor={noteId}>
-            Как узнать велосипед
-            <input
-              id={noteId}
-              name="bike_note"
-              className="nl-input"
-              defaultValue={defaultBikeNote}
-              maxLength={200}
-            />
-          </label>
           {state.status === "error" && !hideError ? (
             <p
               className="caption"

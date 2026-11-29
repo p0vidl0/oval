@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, inArray } from "drizzle-orm";
+import { and, asc, eq, gte, inArray } from "drizzle-orm";
 import { listServiceTariffs } from "@/lib/bike-services/tariffs";
 import { db } from "@/lib/db/client";
 import { payments, serviceOrders, trainingSessions } from "@/lib/db/schema";
@@ -159,24 +159,6 @@ export async function getStorageFeedReminder(userId: string, now = new Date()) {
       : [],
   );
   return storageFeedReminder({ now, orders: snapshots });
-}
-
-/** Пометка с незакрытого заказа хранения — чтобы перенести её на следующий месяц. */
-export async function latestStorageBikeNote(
-  userId: string,
-): Promise<string | null> {
-  const rows = await db
-    .select({ bikeNote: serviceOrders.bikeNote })
-    .from(serviceOrders)
-    .where(
-      and(
-        eq(serviceOrders.userId, userId),
-        eq(serviceOrders.kind, "storage"),
-        inArray(serviceOrders.status, ["pending", "active"]),
-      ),
-    )
-    .orderBy(desc(serviceOrders.updatedAt));
-  return rows.find((row) => row.bikeNote)?.bikeNote ?? null;
 }
 
 /**

@@ -48,18 +48,13 @@ type Result<T> = ({ ok: true } & T) | { ok: false; error: string };
 
 type OnsiteMethod = "cash" | "bank_transfer";
 
-const BIKE_NOTE_MAX = 200;
-
 export async function createStorageOrder(params: {
   userId: string;
   month: string;
   startDay: number;
-  bikeNote?: string | null;
   now?: Date;
 }): Promise<Result<{ orderId: string; amountCents: number }>> {
   const now = params.now ?? new Date();
-  const note = normalizeBikeNote(params.bikeNote);
-  if (!isNote(note)) return note;
   const plan = planStorage({
     month: params.month,
     startDay: params.startDay,
@@ -89,7 +84,6 @@ export async function createStorageOrder(params: {
         periodEndsAt: plan.endsAt,
         amountCents: plan.amountCents,
         currency: "RUB",
-        bikeNote: note,
         source: "self",
       });
       await insertServiceOrderEvents(tx, [
@@ -209,55 +203,6 @@ export async function cancelServiceOrder(params: {
   });
 }
 
-/** Пометка «как узнать велосипед» на всех незакрытых заказах хранения. */
-export async function updateStorageBikeNote(params: {
-  userId: string;
-  bikeNote?: string | null;
-  now?: Date;
-}): Promise<Result<{ updated: number }>> {
-  const now = params.now ?? new Date();
-  const note = normalizeBikeNote(params.bikeNote);
-  if (!isNote(note)) return note;
-  return database.transaction(async (tx) => {
-    const orders = await tx
-      .select()
-      .from(serviceOrders)
-      .where(
-        and(
-          eq(serviceOrders.userId, params.userId),
-          eq(serviceOrders.kind, "storage"),
-          inArray(serviceOrders.status, ["pending", "active"]),
-        ),
-      )
-      .for("update");
-    if (orders.length === 0) {
-      return { ok: false as const, error: "Нет заказа хранения" };
-    }
-    const changed = orders.filter((order) => (order.bikeNote ?? null) !== note);
-    if (changed.length > 0) {
-      await tx
-        .update(serviceOrders)
-        .set({ bikeNote: note, updatedAt: now })
-        .where(
-          inArray(
-            serviceOrders.id,
-            changed.map((order) => order.id),
-          ),
-        );
-      await insertServiceOrderEvents(
-        tx,
-        changed.map((order) => ({
-          orderId: order.id,
-          kind: "note_changed" as const,
-          actorUserId: params.userId,
-          payload: { previous: order.bikeNote, bikeNote: note },
-        })),
-      );
-    }
-    return { ok: true as const, updated: changed.length };
-  });
-}
-
 export async function staffAcceptServicePayment(
   params: {
     userId: string;
@@ -269,15 +214,12 @@ export async function staffAcceptServicePayment(
         kind: "storage";
         month: string;
         startDay: number;
-        bikeNote?: string | null;
       }
     | { kind: "rental"; sessionId: string }
   ),
 ): Promise<Result<{ orderId: string; amountCents: number }>> {
   const now = params.now ?? new Date();
   if (params.kind === "storage") {
-    const note = normalizeBikeNote(params.bikeNote);
-    if (!isNote(note)) return note;
     const plan = planStorage({
       month: params.month,
       startDay: params.startDay,
@@ -303,7 +245,6 @@ export async function staffAcceptServicePayment(
           actorUserId: params.actorUserId,
           kind: "storage",
           amountCents: plan.amountCents,
-          bikeNote: note,
           periodMonth: plan.month,
           periodStartsAt: plan.startsAt,
           periodEndsAt: plan.endsAt,
@@ -336,7 +277,6 @@ export async function staffAcceptServicePayment(
         actorUserId: params.actorUserId,
         kind: "rental",
         amountCents: gate.amountCents,
-        bikeNote: null,
         periodMonth: null,
         periodStartsAt: null,
         periodEndsAt: null,
@@ -724,7 +664,6 @@ async function insertPendingStaffOrder(
     actorUserId: string;
     kind: "storage" | "rental";
     amountCents: number;
-    bikeNote: string | null;
     periodMonth: string | null;
     periodStartsAt: Date | null;
     periodEndsAt: Date | null;
@@ -744,7 +683,6 @@ async function insertPendingStaffOrder(
     trainingSessionId: params.trainingSessionId,
     amountCents: params.amountCents,
     currency: "RUB",
-    bikeNote: params.bikeNote,
     source: "staff",
   });
   await insertServiceOrderEvents(tx, [
@@ -814,23 +752,6 @@ async function lockOrder(tx: Tx, orderId: string) {
     .where(eq(serviceOrders.id, orderId))
     .for("update");
   return rows[0] ?? null;
-}
-
-function normalizeBikeNote(
-  note: string | null | undefined,
-): string | null | { ok: false; error: string } {
-  const trimmed = note?.trim() ?? "";
-  if (!trimmed) return null;
-  if (trimmed.length > BIKE_NOTE_MAX) {
-    return { ok: false, error: "Слишком длинная пометка" };
-  }
-  return trimmed;
-}
-
-function isNote(
-  note: string | null | { ok: false; error: string },
-): note is string | null {
-  return note === null || typeof note === "string";
 }
 
 function isUniqueViolation(error: unknown): boolean {

@@ -1,5 +1,4 @@
 import Link from "next/link";
-import { BikeNoteForm } from "@/components/cabinet/bike-note-form";
 import { PendingSubmitButton } from "@/components/cabinet/pending-submit-button";
 import { StoragePeriodDialog } from "@/components/cabinet/storage-period-dialog";
 import { NlStatus } from "@/components/nl/status";
@@ -9,15 +8,8 @@ import {
   createStorageOrderForm,
 } from "@/lib/cabinet/bike-actions";
 import { storagePayCallToAction } from "@/lib/domain/service-order/copy";
-import { currentClubMonth } from "@/lib/domain/service-order/pricing";
 
-export function BikeServicesPanel({
-  bike,
-  now,
-}: {
-  bike: UserBikeState;
-  now: Date;
-}) {
+export function BikeServicesPanel({ bike }: { bike: UserBikeState }) {
   const showStorage = bike.storageEnabled || bike.storageOrders.length > 0;
   if (!showStorage) return null;
   const call = storagePayCallToAction({
@@ -28,8 +20,6 @@ export function BikeServicesPanel({
       periodMonth: row.order.periodMonth ?? "",
     })),
   });
-  const note = shownBikeNote(bike, now);
-
   return (
     <section
       id="bike"
@@ -75,7 +65,6 @@ export function BikeServicesPanel({
               </li>
             ))}
           </ul>
-          <BikeNoteForm note={note} />
         </div>
       )}
       {call.mode === "direct" ? (
@@ -90,18 +79,8 @@ export function BikeServicesPanel({
           choices={bike.periodChoices}
           monthPriceCents={bike.storageMonthPriceCents}
           triggerLabel={call.label}
-          defaultBikeNote={note}
         />
       ) : null}
     </section>
   );
-}
-
-function shownBikeNote(bike: UserBikeState, now: Date): string {
-  const current = currentClubMonth(now);
-  const currentNote = bike.storageOrders.find(
-    (row) => row.order.periodMonth === current && row.order.bikeNote,
-  );
-  const anyNote = bike.storageOrders.find((row) => row.order.bikeNote);
-  return currentNote?.order.bikeNote ?? anyNote?.order.bikeNote ?? "";
 }

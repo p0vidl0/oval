@@ -257,7 +257,6 @@ export const serviceOrderEventKindEnum = pgEnum("service_order_event_kind", [
   "cancelled",
   "refunded",
   "partially_refunded",
-  "note_changed",
 ]);
 
 /**
@@ -307,7 +306,6 @@ export const serviceOrders = pgTable(
     ),
     amountCents: integer("amount_cents").notNull(),
     currency: text("currency").notNull().default("RUB"),
-    bikeNote: text("bike_note"),
     refundedAmountCents: integer("refunded_amount_cents").notNull().default(0),
     refundedAt: timestamp("refunded_at", { withTimezone: true }),
     refundedBy: text("refunded_by").references(() => user.id, {

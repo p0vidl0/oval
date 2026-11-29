@@ -120,7 +120,6 @@ export async function acceptStoragePaymentForm(formData: FormData) {
     userId: String(formData.get("user_id") ?? ""),
     month: String(formData.get("month") ?? ""),
     startDay: Number(formData.get("start_day")),
-    bikeNote: String(formData.get("bike_note") ?? ""),
     method,
     actorUserId: session.user.id,
   });

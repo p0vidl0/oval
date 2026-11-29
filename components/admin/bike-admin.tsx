@@ -193,10 +193,6 @@ function AcceptStorageForm({
           Следующий месяц — целиком, с 1-го.
         </p>
       )}
-      <label className="nl-label">
-        Как узнать велосипед
-        <input className="nl-input" name="bike_note" maxLength={200} />
-      </label>
       <p className="nl-mark-paid__amount">
         {amount !== null ? formatPriceRub(amount) : "—"}
       </p>

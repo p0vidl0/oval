@@ -70,12 +70,6 @@ export default async function PaymentReceiptPage({ params }: Props) {
               <dd>{storagePeriod}</dd>
             </div>
           ) : null}
-          {row.kind === "storage" && row.order.bikeNote ? (
-            <div>
-              <dt className="nl-label">Как узнать велосипед</dt>
-              <dd>{row.order.bikeNote}</dd>
-            </div>
-          ) : null}
           {payment.refundedAmountCents > 0 ? (
             <div>
               <dt className="nl-label">Возврат</dt>
