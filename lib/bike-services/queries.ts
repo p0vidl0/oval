@@ -1,4 +1,4 @@
-import { and, asc, eq, gte, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray } from "drizzle-orm";
 import { listServiceTariffs } from "@/lib/bike-services/tariffs";
 import { db } from "@/lib/db/client";
 import { serviceOrders, trainingSessions } from "@/lib/db/schema";
@@ -15,7 +15,14 @@ import {
 } from "@/lib/domain/service-order/pricing";
 import { countHeldRentalSeats } from "@/lib/domain/service-order/rental-capacity";
 
-type StorageOrderRow = typeof serviceOrders.$inferSelect;
+type ServiceOrderRow = typeof serviceOrders.$inferSelect;
+
+export type UserSessionRental = {
+  /** Незакрытый заказ или последний возврат. Отменённый без оплаты не показываем. */
+  order: ServiceOrderRow | null;
+  /** Сколько мест держат pending и active по этой тренировке. */
+  taken: number;
+};
 
 export type UserBikeState = {
   storageEnabled: boolean;
@@ -23,7 +30,7 @@ export type UserBikeState = {
   rentalEnabled: boolean;
   rentalPriceCents: number;
   rentalCapacity: number | null;
-  storageOrders: { order: StorageOrderRow; view: ServiceOrderView }[];
+  storageOrders: { order: ServiceOrderRow; view: ServiceOrderView }[];
   periodChoices: StoragePeriodChoice[];
   /** Следующий месяц один и целиком — диалог периода не нужен. */
   skipPeriodDialog: boolean;
@@ -73,6 +80,104 @@ export async function getUserBikeState(
     periodChoices: period.choices,
     skipPeriodDialog: period.skipDialog,
   };
+}
+
+/** Пометка с незакрытого заказа хранения — чтобы перенести её на следующий месяц. */
+export async function latestStorageBikeNote(
+  userId: string,
+): Promise<string | null> {
+  const rows = await db
+    .select({ bikeNote: serviceOrders.bikeNote })
+    .from(serviceOrders)
+    .where(
+      and(
+        eq(serviceOrders.userId, userId),
+        eq(serviceOrders.kind, "storage"),
+        inArray(serviceOrders.status, ["pending", "active"]),
+      ),
+    )
+    .orderBy(desc(serviceOrders.updatedAt));
+  return rows.find((row) => row.bikeNote)?.bikeNote ?? null;
+}
+
+/**
+ * Аренды участника по тренировкам его записей и занятость мест.
+ * Один запрос на заказы участника и один на открытые заказы всех.
+ */
+export async function listUserRentalsBySession(
+  userId: string,
+  sessionIds: string[],
+  now = new Date(),
+): Promise<Map<string, UserSessionRental>> {
+  const ids = [...new Set(sessionIds)];
+  const map = new Map<string, UserSessionRental>();
+  if (ids.length === 0) return map;
+
+  const [userOrders, openOrders] = await Promise.all([
+    db
+      .select()
+      .from(serviceOrders)
+      .where(
+        and(
+          eq(serviceOrders.userId, userId),
+          eq(serviceOrders.kind, "rental"),
+          inArray(serviceOrders.trainingSessionId, ids),
+        ),
+      ),
+    db
+      .select({
+        trainingSessionId: serviceOrders.trainingSessionId,
+        status: serviceOrders.status,
+        createdAt: serviceOrders.createdAt,
+      })
+      .from(serviceOrders)
+      .where(
+        and(
+          eq(serviceOrders.kind, "rental"),
+          inArray(serviceOrders.trainingSessionId, ids),
+          inArray(serviceOrders.status, ["pending", "active"]),
+        ),
+      ),
+  ]);
+
+  const userBySession = new Map<string, ServiceOrderRow[]>();
+  for (const order of userOrders) {
+    if (!order.trainingSessionId) continue;
+    const list = userBySession.get(order.trainingSessionId) ?? [];
+    list.push(order);
+    userBySession.set(order.trainingSessionId, list);
+  }
+  const openBySession = new Map<
+    string,
+    { status: "pending" | "active"; createdAt: Date }[]
+  >();
+  for (const order of openOrders) {
+    if (!order.trainingSessionId) continue;
+    if (order.status !== "pending" && order.status !== "active") continue;
+    const list = openBySession.get(order.trainingSessionId) ?? [];
+    list.push({ status: order.status, createdAt: order.createdAt });
+    openBySession.set(order.trainingSessionId, list);
+  }
+
+  for (const id of ids) {
+    map.set(id, {
+      order: pickUserRental(userBySession.get(id) ?? []),
+      taken: countHeldRentalSeats(openBySession.get(id) ?? [], now),
+    });
+  }
+  return map;
+}
+
+function pickUserRental(orders: ServiceOrderRow[]): ServiceOrderRow | null {
+  const open = orders.find(
+    (order) => order.status === "pending" || order.status === "active",
+  );
+  if (open) return open;
+  return (
+    orders
+      .filter((order) => order.status === "refunded")
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0] ?? null
+  );
 }
 
 export async function listStorageOrdersForMonth(

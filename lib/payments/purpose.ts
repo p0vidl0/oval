@@ -47,6 +47,28 @@ export type PaymentPurpose = {
   adminHref: string;
 };
 
+export function paymentPurposeForOrder(input: {
+  order: {
+    id: string;
+    kind: "storage" | "rental";
+    periodMonth: string | null;
+  };
+  session: { id: string; title: string; startsAt: Date } | null;
+}): PaymentPurpose {
+  if (input.order.kind === "storage") {
+    return paymentPurpose({
+      kind: "storage",
+      orderId: input.order.id,
+      periodMonth: input.order.periodMonth ?? "",
+    });
+  }
+  return paymentPurpose({
+    kind: "rental",
+    orderId: input.order.id,
+    session: input.session,
+  });
+}
+
 export function paymentPurpose(input: PaymentPurposeInput): PaymentPurpose {
   if (input.kind === "training") {
     const item = formatTbankTrainingItemName(

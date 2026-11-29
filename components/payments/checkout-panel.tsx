@@ -10,20 +10,30 @@ import { openExternalLink } from "@/lib/telegram/open-external-link";
 /** Сколько ждать перед «Вернуться к оплате» (та же сессия Т-Банка, reuse URL). */
 const RETURN_TO_PAY_MS = 90_000;
 
+type CheckoutSubject =
+  | { kind: "training"; registrationId: string }
+  | { kind: "service"; orderId: string };
+
 type Props = {
-  registrationId: string;
+  subject: CheckoutSubject;
   needsReceiptContact: boolean;
   initialChecking: boolean;
   paymentFailed: boolean;
   failureHint?: string;
+  /** Текст до открытия формы банка. У тренировки — «место за вами». */
+  lead?: string;
 };
 
+const DEFAULT_LEAD =
+  "Место за вами. Нажмите «Оплатить» — откроется защищённая форма Т-Банка.";
+
 export function PaymentCheckoutPanel({
-  registrationId,
+  subject,
   needsReceiptContact,
   initialChecking,
   paymentFailed,
   failureHint,
+  lead = DEFAULT_LEAD,
 }: Props) {
   const router = useRouter();
   const { isMiniApp } = useTelegramMiniApp();
@@ -82,7 +92,11 @@ export function PaymentCheckoutPanel({
     await run(async () => {
       setError(null);
       const formData = new FormData();
-      formData.set("registration_id", registrationId);
+      if (subject.kind === "training") {
+        formData.set("registration_id", subject.registrationId);
+      } else {
+        formData.set("service_order_id", subject.orderId);
+      }
       if (needsReceiptContact && contact.trim()) {
         formData.set("receipt_contact", contact.trim());
       }
@@ -131,8 +145,7 @@ export function PaymentCheckoutPanel({
         </>
       ) : (
         <p className="body-sm" style={{ color: "var(--ink-2)", margin: 0 }}>
-          Место за вами. Нажмите «Оплатить» — откроется защищённая форма
-          Т-Банка.
+          {lead}
         </p>
       )}
       {needsReceiptContact ? (

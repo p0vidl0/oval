@@ -158,7 +158,7 @@ export default async function CheckoutPage({ params }: Props) {
           activePayment.status === "failed") &&
         tbankLive ? (
           <PaymentCheckoutPanel
-            registrationId={registrationId}
+            subject={{ kind: "training", registrationId }}
             needsReceiptContact={needsReceiptContact}
             initialChecking={initialChecking}
             paymentFailed={activePayment.status === "failed"}

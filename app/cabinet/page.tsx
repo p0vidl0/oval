@@ -4,6 +4,12 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { SignOutButton } from "@/app/cabinet/sign-out-button";
 import { AuthMethodsPanel } from "@/components/cabinet/auth-methods-panel";
+import { BikeServicesPanel } from "@/components/cabinet/bike-services-panel";
+import { BookingRental } from "@/components/cabinet/booking-rental";
+import {
+  CabinetPayments,
+  cabinetSectionHref,
+} from "@/components/cabinet/cabinet-payments";
 import { CabinetProfileForm } from "@/components/cabinet/profile-form";
 import { CancelRegistrationForm } from "@/components/nl/cancel-registration-form";
 import { NlDateStack } from "@/components/nl/date-stack";
@@ -18,10 +24,15 @@ import { getServerSession } from "@/lib/auth/session";
 import { isTelegramBotLoginConfigured } from "@/lib/auth/telegram/config";
 import { isTelegramOidcConfigured } from "@/lib/auth/telegram/oidc-config";
 import { isVkConfigured } from "@/lib/auth/vk/config";
+import {
+  getUserBikeState,
+  listUserRentalsBySession,
+} from "@/lib/bike-services/queries";
 import { db } from "@/lib/db/client";
 import { user } from "@/lib/db/schema/auth-schema";
 import { describeRegistration } from "@/lib/domain/registration/describe";
 import { PAID_CANCEL_MESSAGE } from "@/lib/domain/registration/types";
+import { historyRentalSuffix } from "@/lib/domain/service-order/copy";
 import { postPath } from "@/lib/feed/open-post-url";
 import { getPreviousStartByRescheduledSessions } from "@/lib/feed/queries";
 import {
@@ -30,9 +41,7 @@ import {
   formatTimeHm,
   formatTimeRange,
 } from "@/lib/format/datetime";
-import { paymentPurpose } from "@/lib/payments/purpose";
 import { listUserPayments } from "@/lib/payments/queries";
-import { paymentStatusLabel } from "@/lib/payments/status";
 import { pageDocumentTitle } from "@/lib/site/public-origin";
 import {
   countUserAttendance,
@@ -60,6 +69,7 @@ function trainingsCountLabel(n: number) {
 type Props = {
   searchParams: Promise<{
     history?: string;
+    payments?: string;
     error?: string;
     link?: string;
     linkToken?: string;
@@ -77,6 +87,7 @@ function displayShortName(full: string): string {
 export default async function CabinetPage({ searchParams }: Props) {
   const params = await searchParams;
   const showAllHistory = params.history === "all";
+  const showAllPayments = params.payments === "all";
 
   const session = await getServerSession();
   if (!session) {
@@ -120,6 +131,7 @@ export default async function CabinetPage({ searchParams }: Props) {
   const attendedThisYear = await countUserAttendance(session.user.id, year);
   const payments = await listUserPayments(session.user.id);
   const now = new Date();
+  const bike = await getUserBikeState(session.user.id, now);
 
   const upcoming = registrations.filter(
     (r) => r.session.startsAt >= now && r.session.status === "scheduled",
@@ -140,6 +152,11 @@ export default async function CabinetPage({ searchParams }: Props) {
   const sessionIds = upcoming.map(({ session: training }) => training.id);
   const previousStartBySession =
     await getPreviousStartByRescheduledSessions(sessionIds);
+  const rentalsBySession = await listUserRentalsBySession(
+    session.user.id,
+    [...sessionIds, ...past.map(({ session: training }) => training.id)],
+    now,
+  );
 
   const transferredIds = past
     .filter(({ registration }) => registration.paymentState === "moved")
@@ -168,6 +185,7 @@ export default async function CabinetPage({ searchParams }: Props) {
 
         <div className="nl-cabinet-layout">
           <div className="nl-cabinet-main">
+            <BikeServicesPanel bike={bike} now={now} />
             <section className="nl-cabinet-section">
               <h2 className="nl-display nl-cabinet-section__title">
                 Ближайшие записи
@@ -244,6 +262,14 @@ export default async function CabinetPage({ searchParams }: Props) {
                                   Ждёт оплаты · {price}
                                 </NlStatus>
                               ) : null}
+                              <BookingRental
+                                session={training}
+                                now={now}
+                                rentalEnabled={bike.rentalEnabled}
+                                rentalPriceCents={bike.rentalPriceCents}
+                                rentalCapacity={bike.rentalCapacity}
+                                rental={rentalsBySession.get(training.id)}
+                              />
                             </div>
                             <div className="nl-cabinet-booking__actions">
                               {showPay ? (
@@ -320,6 +346,9 @@ export default async function CabinetPage({ searchParams }: Props) {
                             registration.paymentState === "due")
                             ? ` · ${price}`
                             : "";
+                        const rentalSuffix = historyRentalSuffix(
+                          rentalsBySession.get(training.id)?.order ?? null,
+                        );
 
                         return (
                           <li
@@ -349,6 +378,7 @@ export default async function CabinetPage({ searchParams }: Props) {
                             <NlStatus variant={status.variant}>
                               {status.label}
                               {priceSuffix}
+                              {rentalSuffix}
                             </NlStatus>
                           </li>
                         );
@@ -357,7 +387,10 @@ export default async function CabinetPage({ searchParams }: Props) {
                   </ul>
                   {!showAllHistory && past.length > 5 ? (
                     <Link
-                      href="/cabinet?history=all#history"
+                      href={cabinetSectionHref("history", {
+                        history: true,
+                        payments: showAllPayments,
+                      })}
                       className="nl-button nl-button--block nl-cabinet-history__more"
                     >
                       Вся история
@@ -366,6 +399,12 @@ export default async function CabinetPage({ searchParams }: Props) {
                 </div>
               )}
             </section>
+
+            <CabinetPayments
+              payments={payments}
+              showAll={showAllPayments}
+              keepHistory={showAllHistory}
+            />
           </div>
 
           <aside className="nl-cabinet-aside">
@@ -390,43 +429,6 @@ export default async function CabinetPage({ searchParams }: Props) {
                 telegramBotConfigured={isTelegramBotLoginConfigured()}
               />
             </section>
-
-            {payments.length > 0 ? (
-              <section className="nl-cabinet-section nl-cabinet-section--compact">
-                <h2 className="caption" style={{ fontWeight: 700 }}>
-                  Платежи
-                </h2>
-                <ul className="caption nl-cabinet-payments">
-                  {payments.map((row) => (
-                    <li key={row.payment.id}>
-                      <Link href={`/cabinet/payments/${row.payment.id}`}>
-                        {row.kind === "training"
-                          ? formatShortListDate(row.session.startsAt)
-                          : paymentPurpose(
-                              row.kind === "storage"
-                                ? {
-                                    kind: "storage",
-                                    orderId: row.order.id,
-                                    periodMonth: row.order.periodMonth ?? "",
-                                  }
-                                : {
-                                    kind: "rental",
-                                    orderId: row.order.id,
-                                    session: row.session,
-                                  },
-                            ).title}{" "}
-                        ·{" "}
-                        {formatPriceRub(
-                          row.payment.amountCents,
-                          row.payment.currency,
-                        )}{" "}
-                        · {paymentStatusLabel(row.payment)}
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            ) : null}
 
             <SignOutButton />
           </aside>

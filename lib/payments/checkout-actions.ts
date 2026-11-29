@@ -5,9 +5,12 @@ import { redirect } from "next/navigation";
 import { getServerSession } from "@/lib/auth/session";
 import { db } from "@/lib/db/client";
 import { user } from "@/lib/db/schema";
-import { ensurePaymentForRegistration } from "@/lib/payments/checkout";
+import {
+  ensurePaymentForRegistration,
+  ensurePaymentForServiceOrder,
+} from "@/lib/payments/checkout";
 import { isTbankPaymentProvider } from "@/lib/payments/config";
-import { paymentPurpose } from "@/lib/payments/purpose";
+import { paymentPurpose, paymentPurposeForOrder } from "@/lib/payments/purpose";
 import { startTbankCheckout } from "@/lib/payments/tbank/start-checkout";
 
 function normalizePhone(raw: string): string | undefined {
@@ -32,20 +35,35 @@ export async function beginOnlinePaymentAction(formData: FormData): Promise<{
     redirect("/login");
   }
   const registrationId = String(formData.get("registration_id") ?? "");
+  const serviceOrderId = String(formData.get("service_order_id") ?? "").trim();
   const receiptContactRaw = String(
     formData.get("receipt_contact") ?? "",
   ).trim();
 
-  const checkout = await ensurePaymentForRegistration(
-    registrationId,
-    session.user.id,
-  );
+  const checkout = serviceOrderId
+    ? await ensurePaymentForServiceOrder(serviceOrderId, session.user.id)
+    : await ensurePaymentForRegistration(registrationId, session.user.id);
   if (!checkout.ok || !checkout.payment) {
     return {
       ok: false,
-      error: !checkout.ok ? checkout.error : "Запись недоступна",
+      error: !checkout.ok
+        ? checkout.error
+        : serviceOrderId
+          ? "Заказ уже оплачен"
+          : "Запись недоступна",
     };
   }
+  const purpose =
+    "order" in checkout
+      ? paymentPurposeForOrder({
+          order: checkout.order,
+          session: checkout.session,
+        })
+      : paymentPurpose({
+          kind: "training",
+          registrationId,
+          session: checkout.session,
+        });
 
   if (!isTbankPaymentProvider()) {
     return { ok: false, error: "Онлайн-оплата не настроена" };
@@ -82,11 +100,7 @@ export async function beginOnlinePaymentAction(formData: FormData): Promise<{
 
   const started = await startTbankCheckout({
     paymentId: checkout.payment.id,
-    purpose: paymentPurpose({
-      kind: "training",
-      registrationId,
-      session: checkout.session,
-    }),
+    purpose,
     amountCents: checkout.payment.amountCents,
     receiptContact: { email, phone },
   });

@@ -1002,6 +1002,81 @@ html {
   color: var(--ink-2);
 }
 
+.nl-cabinet-payments-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.nl-cabinet-payments-link:hover .nl-cabinet-history__title {
+  text-decoration: underline;
+}
+
+.nl-cabinet-bike__rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.nl-cabinet-bike__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.nl-cabinet-bike__actions,
+.nl-cabinet-rental__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.nl-cabinet-bike__actions form,
+.nl-cabinet-rental__actions form,
+.nl-cabinet-rental {
+  display: flex;
+}
+
+.nl-cabinet-rental {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.nl-cabinet-bike__note {
+  margin-top: var(--space-5);
+}
+
+.nl-bike-choices {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.nl-bike-choices__item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: 15px;
+  line-height: 1.4;
+}
+
+.nl-bike-choices__day {
+  width: auto;
+  min-width: 5.5rem;
+  padding-right: 36px;
+  background-position: right 10px center;
+}
+
 .nl-cabinet-signout {
   margin-top: var(--space-2);
 }

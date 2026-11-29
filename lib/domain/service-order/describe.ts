@@ -2,6 +2,7 @@ import {
   clubDate,
   daysInMonth,
   isPendingStorageLapsed,
+  monthNominative,
 } from "@/lib/domain/service-order/pricing";
 import { formatPriceRub } from "@/lib/format/datetime";
 
@@ -50,21 +51,6 @@ const NO_ACTIONS: ServiceOrderActions = {
   markPaid: false,
   refund: false,
 };
-
-const MONTHS = [
-  "январь",
-  "февраль",
-  "март",
-  "апрель",
-  "май",
-  "июнь",
-  "июль",
-  "август",
-  "сентябрь",
-  "октябрь",
-  "ноябрь",
-  "декабрь",
-];
 
 /**
  * Подпись, цвет и действия заказа. Экраны и сервис не сравнивают статусы сами.
@@ -162,5 +148,5 @@ function shortenedEndDay(
 
 function monthName(month: string | null): string {
   if (!month) return "месяц";
-  return MONTHS[Number(month.slice(5, 7)) - 1] ?? month;
+  return monthNominative(month);
 }

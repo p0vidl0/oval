@@ -202,6 +202,55 @@ export async function cancelServiceOrder(params: {
   });
 }
 
+/** Пометка «как узнать велосипед» на всех незакрытых заказах хранения. */
+export async function updateStorageBikeNote(params: {
+  userId: string;
+  bikeNote?: string | null;
+  now?: Date;
+}): Promise<Result<{ updated: number }>> {
+  const now = params.now ?? new Date();
+  const note = normalizeBikeNote(params.bikeNote);
+  if (!isNote(note)) return note;
+  return database.transaction(async (tx) => {
+    const orders = await tx
+      .select()
+      .from(serviceOrders)
+      .where(
+        and(
+          eq(serviceOrders.userId, params.userId),
+          eq(serviceOrders.kind, "storage"),
+          inArray(serviceOrders.status, ["pending", "active"]),
+        ),
+      )
+      .for("update");
+    if (orders.length === 0) {
+      return { ok: false as const, error: "Нет заказа хранения" };
+    }
+    const changed = orders.filter((order) => (order.bikeNote ?? null) !== note);
+    if (changed.length > 0) {
+      await tx
+        .update(serviceOrders)
+        .set({ bikeNote: note, updatedAt: now })
+        .where(
+          inArray(
+            serviceOrders.id,
+            changed.map((order) => order.id),
+          ),
+        );
+      await insertServiceOrderEvents(
+        tx,
+        changed.map((order) => ({
+          orderId: order.id,
+          kind: "note_changed" as const,
+          actorUserId: params.userId,
+          payload: { previous: order.bikeNote, bikeNote: note },
+        })),
+      );
+    }
+    return { ok: true as const, updated: changed.length };
+  });
+}
+
 export async function staffAcceptServicePayment(
   params: {
     userId: string;

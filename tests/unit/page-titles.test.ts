@@ -83,6 +83,12 @@ describe("static page titles", () => {
       pageDocumentTitle("Оплата тренировки"),
     ],
     [
+      "service checkout",
+      async () =>
+        (await import("@/app/cabinet/pay/service/[orderId]/page")).metadata,
+      pageDocumentTitle("Оплата услуги"),
+    ],
+    [
       "receipt",
       async () => (await import("@/app/cabinet/payments/[id]/page")).metadata,
       pageDocumentTitle("Квитанция"),

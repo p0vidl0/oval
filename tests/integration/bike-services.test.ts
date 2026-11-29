@@ -6,6 +6,7 @@ import {
   createStorageOrder,
   refundServiceOrder,
   staffAcceptServicePayment,
+  updateStorageBikeNote,
 } from "@/lib/bike-services/service";
 import { updateServiceTariff } from "@/lib/bike-services/tariffs";
 import { db } from "@/lib/db/client";
@@ -288,6 +289,49 @@ run("bike services", () => {
       now: nov18,
     });
     expect(again).toMatchObject({ ok: false, error: "Возврат недоступен" });
+  });
+
+  it("saves a bike note on open storage orders", async () => {
+    await enable("storage");
+    const userId = await seedUser();
+    const created = await createStorageOrder({
+      userId,
+      month: "2026-11",
+      startDay: 1,
+      bikeNote: "синий",
+      now: nov18,
+    });
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    const updated = await updateStorageBikeNote({
+      userId,
+      bikeNote: "  красный шоссейник  ",
+      now: nov18,
+    });
+    expect(updated).toEqual({ ok: true, updated: 1 });
+    const [order] = await db
+      .select()
+      .from(serviceOrders)
+      .where(eq(serviceOrders.id, created.orderId));
+    expect(order?.bikeNote).toBe("красный шоссейник");
+    const events = await db
+      .select()
+      .from(serviceOrderEvents)
+      .where(eq(serviceOrderEvents.orderId, created.orderId));
+    expect(events.map((event) => event.kind)).toContain("note_changed");
+
+    const same = await updateStorageBikeNote({
+      userId,
+      bikeNote: "красный шоссейник",
+      now: nov18,
+    });
+    expect(same).toEqual({ ok: true, updated: 0 });
+    expect(
+      await updateStorageBikeNote({
+        userId: "missing-user",
+        bikeNote: "x".repeat(201),
+      }),
+    ).toEqual({ ok: false, error: "Слишком длинная пометка" });
   });
 });
 

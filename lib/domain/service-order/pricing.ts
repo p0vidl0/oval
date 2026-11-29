@@ -64,6 +64,53 @@ export function daysInMonth(month: string): number {
   return new Date(Date.UTC(parsed.year, parsed.month, 0)).getUTCDate();
 }
 
+const MONTHS_NOM = [
+  "январь",
+  "февраль",
+  "март",
+  "апрель",
+  "май",
+  "июнь",
+  "июль",
+  "август",
+  "сентябрь",
+  "октябрь",
+  "ноябрь",
+  "декабрь",
+];
+
+const MONTHS_GEN = [
+  "января",
+  "февраля",
+  "марта",
+  "апреля",
+  "мая",
+  "июня",
+  "июля",
+  "августа",
+  "сентября",
+  "октября",
+  "ноября",
+  "декабря",
+];
+
+export function monthNominative(month: string): string {
+  const parsed = parseMonth(month);
+  if (!parsed) return month;
+  return MONTHS_NOM[parsed.month - 1] ?? month;
+}
+
+export function monthGenitive(month: string): string {
+  const parsed = parseMonth(month);
+  if (!parsed) return month;
+  return MONTHS_GEN[parsed.month - 1] ?? month;
+}
+
+export function monthNominativeTitle(month: string): string {
+  const name = monthNominative(month);
+  return name.charAt(0).toUpperCase() + name.slice(1);
+}
+
 export function isValidStartDay(month: string, startDay: number): boolean {
   if (!parseMonth(month) || !Number.isInteger(startDay)) return false;
   return startDay >= 1 && startDay <= daysInMonth(month);
