@@ -1,11 +1,14 @@
 import {
   clubDate,
+  currentClubMonth,
   daysInMonth,
   isValidStartDay,
   monthGenitive,
   monthNominative,
   monthNominativeTitle,
+  nextMonthAvailable,
   type StoragePeriodChoice,
+  shiftClubMonth,
   storagePrice,
 } from "@/lib/domain/service-order/pricing";
 import { formatPriceRub } from "@/lib/format/datetime";
@@ -99,6 +102,48 @@ export function formatClubDayRange(start: Date, end: Date): string {
     return `${from.day}–${to.day} ${monthGenitive(monthKey(to))}`;
   }
   return `${from.day} ${monthGenitive(monthKey(from))} – ${to.day} ${monthGenitive(monthKey(to))}`;
+}
+
+export type StorageReminderOrder = {
+  periodMonth: string;
+  status: "pending" | "active" | "cancelled" | "refunded";
+};
+
+/**
+ * Плашка над лентой для тех, у кого уже было хранение.
+ * С 25-го зовёт оплатить следующий месяц, иначе — текущий, если прошлый оплачен.
+ */
+export function storageFeedReminder(params: {
+  now: Date;
+  orders: StorageReminderOrder[];
+}): { text: string; href: "/cabinet#bike" } | null {
+  const current = currentClubMonth(params.now);
+  const next = shiftClubMonth(current, 1);
+  const previous = shiftClubMonth(current, -1);
+  const paid = (month: string) =>
+    params.orders.some(
+      (order) => order.periodMonth === month && order.status === "active",
+    );
+  const open = (month: string) =>
+    params.orders.some(
+      (order) =>
+        order.periodMonth === month &&
+        (order.status === "pending" || order.status === "active"),
+    );
+
+  if (nextMonthAvailable(params.now) && paid(current) && !open(next)) {
+    return {
+      text: `Хранение до ${daysInMonth(current)} ${monthGenitive(current)}. Оплатить ${monthNominative(next)} →`,
+      href: "/cabinet#bike",
+    };
+  }
+  if (paid(previous) && !paid(current)) {
+    return {
+      text: `Хранение за ${monthNominative(current)} не оплачено →`,
+      href: "/cabinet#bike",
+    };
+  }
+  return null;
 }
 
 /** Суффикс строки истории. Хранение в историю не попадает. */

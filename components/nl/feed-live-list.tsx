@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { FeedCancelButton } from "@/components/nl/feed-cancel-button";
 import { NlFeedPostCard } from "@/components/nl/feed-post-card";
 import { FeedRegisterButton } from "@/components/nl/feed-register-button";
+import { FeedRentalOffer } from "@/components/nl/feed-rental-offer";
 import { adminSessionHref } from "@/lib/admin/routes";
 import { initialPaymentState } from "@/lib/domain/registration/types";
 import {
@@ -158,11 +159,29 @@ export function FeedLiveList({
   const applyEvent = useCallback(
     async (event: FeedRealtimeEvent) => {
       if (event.type === "session.registrations_changed") {
-        setCards((prev) =>
-          prev.map((c) =>
-            patchActiveCount(c, event.sessionId, event.activeCount, isLoggedIn),
-          ),
-        );
+        let rentalPostIds: string[] = [];
+        setCards((prev) => {
+          rentalPostIds = prev
+            .filter(
+              (card) =>
+                card.training?.sessionId === event.sessionId && card.rental,
+            )
+            .map((card) => card.postId);
+          return prev.map((card) =>
+            patchActiveCount(
+              card,
+              event.sessionId,
+              event.activeCount,
+              isLoggedIn,
+            ),
+          );
+        });
+        for (const postId of rentalPostIds) {
+          const res = await fetch(`/api/feed/card/${postId}`);
+          if (!res.ok) continue;
+          const fresh = (await res.json()) as FeedLiveCard;
+          setCards((prev) => mergeFeedCard(prev, fresh, false));
+        }
         return;
       }
 
@@ -294,6 +313,25 @@ export function FeedLiveList({
                 !isLoggedIn && card.actions.canRegister
                   ? card.actions.registerHref
                   : undefined,
+              rental:
+                reg && card.rental && card.training ? (
+                  <FeedRentalOffer
+                    session={{
+                      id: card.training.sessionId,
+                      status: card.training.status,
+                      startsAt: new Date(card.training.startsAt),
+                      registrationEnabled: card.training.registrationEnabled,
+                      registrationOpensAt: card.training.registrationOpensAt
+                        ? new Date(card.training.registrationOpensAt)
+                        : null,
+                      registrationClosesAt: card.training.registrationClosesAt
+                        ? new Date(card.training.registrationClosesAt)
+                        : null,
+                    }}
+                    rental={card.rental}
+                    returnTo={postPath(card.postSlug, card.type)}
+                  />
+                ) : undefined,
               payHref: card.actions.payHref,
               payLabel: card.actions.payLabel,
               externalHref: card.actions.externalHref,

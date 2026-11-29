@@ -4,6 +4,10 @@ import { db } from "@/lib/db/client";
 import { serviceOrders, trainingSessions } from "@/lib/db/schema";
 import { user } from "@/lib/db/schema/auth-schema";
 import {
+  type StorageReminderOrder,
+  storageFeedReminder,
+} from "@/lib/domain/service-order/copy";
+import {
   describeServiceOrder,
   type ServiceOrderView,
 } from "@/lib/domain/service-order/describe";
@@ -80,6 +84,36 @@ export async function getUserBikeState(
     periodChoices: period.choices,
     skipPeriodDialog: period.skipDialog,
   };
+}
+
+/** Плашка «хранить дальше» для ленты. Нет истории оплаты — нет плашки. */
+export async function getStorageFeedReminder(userId: string, now = new Date()) {
+  const current = currentClubMonth(now);
+  const months = [
+    shiftClubMonth(current, -1),
+    current,
+    shiftClubMonth(current, 1),
+  ];
+  const orders = await db
+    .select({
+      periodMonth: serviceOrders.periodMonth,
+      status: serviceOrders.status,
+    })
+    .from(serviceOrders)
+    .where(
+      and(
+        eq(serviceOrders.userId, userId),
+        eq(serviceOrders.kind, "storage"),
+        inArray(serviceOrders.periodMonth, months),
+        inArray(serviceOrders.status, ["pending", "active"]),
+      ),
+    );
+  const snapshots: StorageReminderOrder[] = orders.flatMap((order) =>
+    order.periodMonth
+      ? [{ periodMonth: order.periodMonth, status: order.status }]
+      : [],
+  );
+  return storageFeedReminder({ now, orders: snapshots });
 }
 
 /** Пометка с незакрытого заказа хранения — чтобы перенести её на следующий месяц. */

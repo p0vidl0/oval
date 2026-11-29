@@ -1,12 +1,14 @@
 import Link from "next/link";
 import { PendingSubmitButton } from "@/components/cabinet/pending-submit-button";
 import { NlStatus } from "@/components/nl/status";
-import type { UserSessionRental } from "@/lib/bike-services/queries";
 import {
   cancelServiceOrderForm,
   createRentalOrderForm,
 } from "@/lib/cabinet/bike-actions";
-import { describeServiceOrder } from "@/lib/domain/service-order/describe";
+import {
+  type DescribeServiceOrderInput,
+  describeServiceOrder,
+} from "@/lib/domain/service-order/describe";
 import { formatPriceRub } from "@/lib/format/datetime";
 import { isRegistrationOpen } from "@/lib/training/registration-rules";
 
@@ -19,6 +21,11 @@ type SessionSlice = {
   registrationClosesAt: Date | null;
 };
 
+type RentalViewOrder = DescribeServiceOrderInput["order"] & {
+  id: string;
+  amountCents: number;
+};
+
 /** Аренда под статусом записи. Без записи компонент не ставят. */
 export function BookingRental({
   session,
@@ -27,13 +34,22 @@ export function BookingRental({
   rentalPriceCents,
   rentalCapacity,
   rental,
+  returnTo = "/cabinet",
+  className,
 }: {
   session: SessionSlice;
   now: Date;
   rentalEnabled: boolean;
   rentalPriceCents: number;
   rentalCapacity: number | null;
-  rental: UserSessionRental | undefined;
+  rental:
+    | {
+        order: RentalViewOrder | null;
+        taken: number;
+      }
+    | undefined;
+  returnTo?: string;
+  className?: string;
 }) {
   const order = rental?.order ?? null;
   const view = order
@@ -47,7 +63,7 @@ export function BookingRental({
   if (view && view.variant !== "cancelled") {
     const price = formatPriceRub(order?.amountCents ?? rentalPriceCents);
     return (
-      <div className="nl-cabinet-rental">
+      <div className={joinClass("nl-cabinet-rental", className)}>
         <NlStatus variant={view.variant} paid={view.variant === "default"}>
           {view.label}
         </NlStatus>
@@ -64,6 +80,7 @@ export function BookingRental({
             {view.actions.cancel && order ? (
               <form action={cancelServiceOrderForm}>
                 <input type="hidden" name="order_id" value={order.id} />
+                <input type="hidden" name="return_to" value={returnTo} />
                 <PendingSubmitButton
                   idle="Отменить"
                   pendingLabel="Отменяем…"
@@ -80,11 +97,19 @@ export function BookingRental({
   if (!rentalEnabled || !rentalWindowOpen(session, now)) return null;
   const taken = rental?.taken ?? 0;
   if (rentalCapacity !== null && taken >= rentalCapacity) {
-    return <NlStatus>Велосипедов клуба не осталось</NlStatus>;
+    return (
+      <div className={className}>
+        <NlStatus>Велосипедов клуба не осталось</NlStatus>
+      </div>
+    );
   }
   return (
-    <form action={createRentalOrderForm} className="nl-cabinet-rental">
+    <form
+      action={createRentalOrderForm}
+      className={joinClass("nl-cabinet-rental", className)}
+    >
       <input type="hidden" name="session_id" value={session.id} />
+      <input type="hidden" name="return_to" value={returnTo} />
       <PendingSubmitButton
         idle={`Велосипед клуба · ${formatPriceRub(rentalPriceCents)}`}
         pendingLabel="Создаём…"
@@ -92,6 +117,10 @@ export function BookingRental({
       />
     </form>
   );
+}
+
+function joinClass(base: string, extra?: string): string {
+  return extra ? `${base} ${extra}` : base;
 }
 
 function rentalWindowOpen(session: SessionSlice, now: Date): boolean {

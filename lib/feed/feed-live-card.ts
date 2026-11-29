@@ -4,6 +4,7 @@ import type {
   PaymentState,
   RegistrationStatus,
 } from "@/lib/domain/registration/types";
+import type { FeedLiveRental } from "@/lib/feed/feed-rental";
 import { postPath } from "@/lib/feed/open-post-url";
 import type { FeedPostMeta, FeedPostType } from "@/lib/feed/types";
 import { formatPriceRub, formatTimeHm } from "@/lib/format/datetime";
@@ -56,6 +57,8 @@ export type FeedLiveCard = {
   userBadge?: string;
   /** Активная запись текущего пользователя на тренировку анонса. */
   userRegistration: FeedUserRegistration | null;
+  /** Аренда на анонсе. `null` — тариф выключен и своего заказа нет. */
+  rental: FeedLiveRental | null;
   linkTitle: boolean;
   actions: FeedLiveCardActions;
 };
@@ -124,6 +127,7 @@ export function buildFeedLiveCard(params: {
   announcementPostSlug?: string | null;
   /** Пометка для записавшегося на карточке переноса/отмены. */
   userNote?: string;
+  rental?: FeedLiveRental | null;
 }): FeedLiveCard {
   const { post, training, activeCount } = params;
   const meta = (post.meta ?? {}) as FeedPostMeta;
@@ -193,6 +197,7 @@ export function buildFeedLiveCard(params: {
         : undefined
       : params.userNote,
     userRegistration,
+    rental: isAnnouncement ? (params.rental ?? null) : null,
     // В ленте заголовок и строка «Занято» ведут на страницу поста; на /feed/[id] передают linkTitle={false}.
     linkTitle: true,
     actions: {

@@ -5,6 +5,7 @@ import {
   changePostUserNote,
   formatTimeChangeFromMeta,
 } from "@/lib/feed/feed-live-card";
+import { loadRentalSnapshots } from "@/lib/feed/feed-rental";
 import { listImagesForPost } from "@/lib/feed/post-images";
 import {
   getLiveAnnouncementsBySession,
@@ -54,6 +55,10 @@ export async function loadFeedLiveCardForPost(
     meta,
     training?.startsAt,
   );
+  const rentalBySession =
+    session && training && post.type === "training_announcement"
+      ? await loadRentalSnapshots(session.user.id, [training.id])
+      : null;
 
   return buildFeedLiveCard({
     post,
@@ -78,5 +83,6 @@ export async function loadFeedLiveCardForPost(
             await getUserRegistrationAnyStatus(session.user.id, training.id),
           )
         : undefined,
+    rental: training ? (rentalBySession?.get(training.id) ?? null) : null,
   });
 }

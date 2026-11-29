@@ -10,6 +10,7 @@ import {
   createStorageOrder,
   updateStorageBikeNote,
 } from "@/lib/bike-services/service";
+import { safeInternalPath } from "@/lib/site/safe-internal-path";
 
 export type ServiceOrderFormState =
   | { status: "idle" }
@@ -43,22 +44,28 @@ export async function createStorageOrderForm(formData: FormData) {
 }
 
 export async function createRentalOrderForm(formData: FormData) {
+  const returnTo = safeInternalPath(
+    String(formData.get("return_to") ?? "/cabinet"),
+  );
   const session = await getServerSession();
-  if (!session) redirect("/login?next=/cabinet");
+  if (!session) redirect(`/login?next=${encodeURIComponent(returnTo)}`);
   const sessionId = String(formData.get("session_id") ?? "").trim();
-  if (!sessionId) redirect(cabinetError("Тренировка не найдена"));
+  if (!sessionId) redirect(pageError(returnTo, "Тренировка не найдена"));
   const result = await createRentalOrder({
     userId: session.user.id,
     sessionId,
   });
-  if (!result.ok) redirect(cabinetError(result.error));
+  if (!result.ok) redirect(pageError(returnTo, result.error));
   await applyServiceOrderEffects({ sessionIds: [sessionId] });
   redirect(`/cabinet/pay/service/${result.orderId}`);
 }
 
 export async function cancelServiceOrderForm(formData: FormData) {
+  const returnTo = safeInternalPath(
+    String(formData.get("return_to") ?? "/cabinet"),
+  );
   const session = await getServerSession();
-  if (!session) redirect("/login?next=/cabinet");
+  if (!session) redirect(`/login?next=${encodeURIComponent(returnTo)}`);
   const orderId = String(formData.get("order_id") ?? "").trim();
   const result = await cancelServiceOrder({
     orderId,
@@ -66,9 +73,9 @@ export async function cancelServiceOrderForm(formData: FormData) {
     viewer: "participant",
     source: "user",
   });
-  if (!result.ok) redirect(cabinetError(result.error));
+  if (!result.ok) redirect(pageError(returnTo, result.error));
   await applyServiceOrderEffects({ sessionIds: [result.sessionId] });
-  redirect("/cabinet");
+  redirect(returnTo);
 }
 
 export async function updateBikeNoteAction(
@@ -101,6 +108,11 @@ async function placeStorageOrder(userId: string, formData: FormData) {
 }
 
 function cabinetError(message: string): string {
-  const params = new URLSearchParams({ error: message });
-  return `/cabinet?${params.toString()}`;
+  return pageError("/cabinet", message);
+}
+
+function pageError(path: string, message: string): string {
+  const url = new URL(safeInternalPath(path), "https://internal.invalid");
+  url.searchParams.set("error", message);
+  return `${url.pathname}${url.search}`;
 }

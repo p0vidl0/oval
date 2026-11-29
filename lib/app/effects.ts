@@ -41,6 +41,7 @@ export async function applyRegistrationEffects(
 export async function applyServiceOrderEffects(input?: {
   sessionIds?: readonly (string | null | undefined)[];
 }) {
+  revalidateQuiet("/");
   revalidateQuiet("/cabinet", "layout");
   revalidateQuiet("/admin/payments");
   revalidateQuiet("/admin/bikes");

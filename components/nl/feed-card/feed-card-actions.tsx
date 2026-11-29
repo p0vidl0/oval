@@ -24,6 +24,7 @@ export function FeedCardActionsBlock({ actions, previewMode }: Props) {
           Записаться
         </Link>
       ) : null}
+      {actions.rental}
       {actions.payHref ? (
         <Link
           href={actions.payHref}

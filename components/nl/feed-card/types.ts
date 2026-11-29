@@ -18,6 +18,8 @@ export type FeedCardTraining = {
 export type FeedCardActions = {
   registerHref?: string;
   registerForm?: React.ReactNode;
+  /** Аренда велосипеда клуба — под кнопкой записи. */
+  rental?: React.ReactNode;
   payHref?: string;
   payLabel?: string;
   cancelForm?: React.ReactNode;

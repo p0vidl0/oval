@@ -1,5 +1,7 @@
+import { SessionLiveRefresh } from "@/components/admin/session-live-refresh";
 import { CancelRegistrationForm } from "@/components/nl/cancel-registration-form";
 import { NlFeedPostCard } from "@/components/nl/feed-post-card";
+import { FeedRentalOffer } from "@/components/nl/feed-rental-offer";
 import { PostRegisterButton } from "@/components/nl/post-register-button";
 import { NlShell } from "@/components/nl/shell";
 import { NlStatus } from "@/components/nl/status";
@@ -11,6 +13,7 @@ import type { feedPosts } from "@/lib/db/schema";
 import { describeRegistration } from "@/lib/domain/registration/describe";
 import { PAID_CANCEL_MESSAGE } from "@/lib/domain/registration/types";
 import { changePostUserNote } from "@/lib/feed/feed-live-card";
+import { loadRentalSnapshots } from "@/lib/feed/feed-rental";
 import { postPath } from "@/lib/feed/open-post-url";
 import { listImagesForPost } from "@/lib/feed/post-images";
 import {
@@ -103,9 +106,15 @@ export async function FeedPostPageView({ post, searchParams: query }: Props) {
       ) : null;
 
     const showPay = view?.actions.payOnline === true;
+    const rental = session
+      ? ((await loadRentalSnapshots(session.user.id, [training.id])).get(
+          training.id,
+        ) ?? null)
+      : null;
 
     return (
       <NlShell tab="feed">
+        <SessionLiveRefresh sessionId={training.id} />
         <main className="nl-page">
           <BackLink href="/">Лента</BackLink>
           <div className="nl-feed-layout nl-post-single">
@@ -141,6 +150,21 @@ export async function FeedPostPageView({ post, searchParams: query }: Props) {
                     gate.open && !session
                       ? `/login?next=${encodeURIComponent(publicPath)}`
                       : undefined,
+                  rental:
+                    userReg && rental ? (
+                      <FeedRentalOffer
+                        session={{
+                          id: training.id,
+                          status: training.status,
+                          startsAt: training.startsAt,
+                          registrationEnabled: training.registrationEnabled,
+                          registrationOpensAt: training.registrationOpensAt,
+                          registrationClosesAt: training.registrationClosesAt,
+                        }}
+                        rental={rental}
+                        returnTo={publicPath}
+                      />
+                    ) : undefined,
                   payHref:
                     showPay && userReg
                       ? `/cabinet/pay/${userReg.id}`

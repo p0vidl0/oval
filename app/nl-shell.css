@@ -1475,6 +1475,26 @@ select.nl-input {
   background: var(--surface);
 }
 
+.nl-storage-reminder {
+  display: block;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: inherit;
+  text-decoration: none;
+  font-size: 15px;
+  line-height: 1.45;
+}
+
+.nl-storage-reminder:hover {
+  color: var(--ink-2);
+}
+
+.nl-card__rental {
+  flex: 1 0 100%;
+}
+
 .nl-upcoming {
   margin-bottom: var(--space-4);
 }

@@ -5,6 +5,7 @@ import {
   changePostUserNote,
   formatTimeChangeFromMeta,
 } from "@/lib/feed/feed-live-card";
+import { loadRentalSnapshots } from "@/lib/feed/feed-rental";
 import type { FeedFilterKey } from "@/lib/feed/filter";
 import { typesForFilter } from "@/lib/feed/filter";
 import { listImagesForPosts } from "@/lib/feed/post-images";
@@ -35,6 +36,15 @@ export async function loadFeedLiveCards(
   const announcementBySession = await getLiveAnnouncementsBySession(
     sessions.map((s) => s.id),
   );
+
+  const announcementSessionIds = posts.flatMap((post) =>
+    post.type === "training_announcement" && post.relatedSessionId
+      ? [post.relatedSessionId]
+      : [],
+  );
+  const rentalBySession = session
+    ? await loadRentalSnapshots(session.user.id, announcementSessionIds)
+    : new Map();
 
   const images = await listImagesForPosts(postIds);
   const imagesByPost = new Map<string, typeof images>();
@@ -98,6 +108,7 @@ export async function loadFeedLiveCards(
                 ),
               )
             : undefined,
+        rental: training ? (rentalBySession.get(training.id) ?? null) : null,
       });
     }),
   );

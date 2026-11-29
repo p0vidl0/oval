@@ -9,6 +9,7 @@ import {
 } from "@/components/nl/upcoming-strip";
 import { canManageSessionFromFeed } from "@/lib/admin/routes";
 import { getServerSession } from "@/lib/auth/session";
+import { getStorageFeedReminder } from "@/lib/bike-services/queries";
 import { describeRegistration } from "@/lib/domain/registration/describe";
 import { FEED_LIST_PATH, feedListPath } from "@/lib/feed/feed-list-path";
 import { FEED_FILTERS, type FeedFilterKey } from "@/lib/feed/filter";
@@ -100,6 +101,9 @@ export async function FeedPage({ searchParams }: Props) {
   const session = await getServerSession();
   const initialCards = await loadFeedLiveCards(filter);
   const myRegs = session ? await listUserRegistrations(session.user.id) : [];
+  const storageReminder = session
+    ? await getStorageFeedReminder(session.user.id)
+    : null;
   const upcomingWeek = await listUpcomingScheduledSessions(6);
   const upcomingItems = buildUpcomingItems(upcomingWeek, myRegs);
   const loginNext = encodeURIComponent(FEED_LIST_PATH);
@@ -139,6 +143,11 @@ export async function FeedPage({ searchParams }: Props) {
 
         <div className="nl-feed-layout">
           <div className="nl-feed-main">
+            {storageReminder ? (
+              <Link href={storageReminder.href} className="nl-storage-reminder">
+                {storageReminder.text}
+              </Link>
+            ) : null}
             <FeedLiveList
               initialCards={initialCards}
               filter={filter}
