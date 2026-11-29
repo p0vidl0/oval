@@ -9,7 +9,10 @@ export async function truncateAppTables() {
       payment_webhook_deliveries,
       training_session_events,
       registration_events,
+      service_order_events,
       payments,
+      service_orders,
+      service_tariffs,
       post_images,
       feed_post_social_publishes,
       registrations,
@@ -22,5 +25,9 @@ export async function truncateAppTables() {
       verification,
       "user"
     RESTART IDENTITY CASCADE
+  `);
+  await db.execute(sql`
+    INSERT INTO service_tariffs (kind, enabled)
+    VALUES ('storage', false), ('rental', false)
   `);
 }

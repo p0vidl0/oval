@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { publicRosterLabel } from "@/lib/auth/user-display";
+import { closeRentalsForSession } from "@/lib/bike-services/service";
 import { db } from "@/lib/db/client";
 import { feedPosts, registrations, trainingSessions } from "@/lib/db/schema";
 import { user } from "@/lib/db/schema/auth-schema";
@@ -351,6 +352,13 @@ export async function cancelUserRegistration(
         actorUserId: userId,
       },
     ]);
+    await closeRentalsForSession(tx, {
+      sessionId: row.session.id,
+      userId: row.registration.userId,
+      reason: "registration_cancelled",
+      actorUserId: userId,
+      now,
+    });
     return {
       ok: true as const,
       sessionId: row.session.id,

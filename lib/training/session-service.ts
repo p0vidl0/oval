@@ -4,6 +4,7 @@
  */
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { savePinnedForState } from "@/lib/admin/post-pinning";
+import { closeRentalsForSession } from "@/lib/bike-services/service";
 import { db } from "@/lib/db/client";
 import {
   feedPosts,
@@ -387,6 +388,12 @@ export async function cancelTrainingSession(params: {
         actorUserId: params.actorUserId,
       })),
     );
+    await closeRentalsForSession(tx, {
+      sessionId: params.sessionId,
+      reason: "session_cancelled",
+      actorUserId: params.actorUserId,
+      now,
+    });
 
     const postId = await insertChangePost(tx, {
       type: "training_cancelled",
