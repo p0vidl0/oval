@@ -25,7 +25,7 @@ Admin: раздел «Оплата» `/admin/payments` (или карточка 
 1. `ensurePaymentForRegistration` создаёт `payments` со статусом `pending` (`external_id` пустой до `Init`).
 2. Пользователь на `/cabinet/pay/[registrationId]` → **Оплатить** → `Init` с чеком (email или телефон).
 3. Банк шлёт нотификацию; `CONFIRMED` закрывает запись через `confirmPaymentSucceeded`.
-4. Возврат в админке: `Cancel` в API, затем запись `refunded` в БД.
+4. Возврат в админке: `Cancel` в API с `Amount` и чеком позиции «Возврат: …» (как при оплате, через `buildTrainingRefundReceipt` / `buildServiceRefundReceipt`), затем запись `refunded` в БД.
 
 Повторный клик **Оплатить** по той же записи: если в `metadata` есть актуальный `tbankPaymentUrl` и статус банка ещё «открыт» (`isReusableTbankCheckout`), **новый `Init` не вызывается** — отдаётся сохранённый URL.
 
@@ -79,6 +79,8 @@ Production-образ: доверие к **Russian Trusted CA** (Минцифр�
 Позиция в чеке и `Description` в Init берутся из `paymentPurpose`: для тренировки `дд.мм` (часовой пояс клуба, `Asia/Omsk`) + пробел + название; для услуг — «Хранение велосипеда, декабрь 2026» или «Аренда велосипеда 27.11 Ночная». `payments.kind` — `training` / `storage` / `rental`. У тренировки заполнен `registration_id`, у услуги — `service_order_id`. Один платёж на покупку.
 
 Частичный возврат хранения: админ выбирает последний день, сервер считает сумму от оплаченной (`storageRefundAmount`). Т-Банк — `Cancel` с `Amount` и чеком на эту сумму; наличные и перевод — только запись в БД, деньги тренер возвращает сам. В заказе и платеже пишется `refunded_amount_cents`, `period_ends_at` сдвигается, статус заказа остаётся `active`. Повторный возврат недоступен. Если `Cancel` не прошёл, БД не меняется.
+
+Подтверждение оплаты услуги (`confirmPaymentSucceeded`): заказ блокируется `FOR UPDATE`, до `succeeded` вызывается `validateServiceOrderPayment` (lapsed хранение, отменённый заказ, лимит аренды). Если `source === "webhook"` и активировать заказ нельзя, `reverseOrphanServiceCapture` отменяет платёж в БД и для Т-Банка шлёт `Cancel` с полным чеком возврата. Mock-webhook на услугу использует тот же путь (банк не дергается, платёж → `cancelled`). «Оплачено на месте» (`admin_onsite`) orphan reverse не вызывает — остаётся ошибка.
 
 Поведение без доработки кода (осознанно):
 

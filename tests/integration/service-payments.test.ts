@@ -7,6 +7,7 @@ import {
 } from "@/lib/auth/merge-users";
 import {
   cancelServiceOrder,
+  createRentalOrder,
   createStorageOrder,
   refundServiceOrder,
   staffAcceptServicePayment,
@@ -226,6 +227,110 @@ run("service payments", () => {
     expect(order?.status).toBe("cancelled");
   });
 
+  it("refunds lapsed storage capture on T-Bank webhook", async () => {
+    await enable("storage");
+    const userId = await seedUser("lapsed-wh");
+    const nov21 = new Date("2026-11-21T10:00:00+06:00");
+    const created = await createStorageOrder({
+      userId,
+      month: "2026-11",
+      startDay: 1,
+      now: nov18,
+    });
+    if (!created.ok) throw new Error("order");
+    const ensured = await ensurePaymentForServiceOrder(created.orderId, userId);
+    if (!ensured.ok || !ensured.payment) throw new Error("payment");
+    await db
+      .update(serviceOrders)
+      .set({ periodEndsAt: new Date("2026-11-19T17:59:59.000Z") })
+      .where(eq(serviceOrders.id, created.orderId));
+    await db
+      .update(payments)
+      .set({
+        provider: "tbank",
+        method: "online",
+        externalId: "445566778",
+        metadata: { receiptEmail: "lapsed@oval.local" },
+      })
+      .where(eq(payments.id, ensured.payment.id));
+
+    setTbankFetchForTests(async () =>
+      Response.json({
+        Success: true,
+        ErrorCode: "0",
+        Status: "REFUNDED",
+      }),
+    );
+    const confirmed = await confirmPaymentSucceeded({
+      paymentId: ensured.payment.id,
+      provider: "tbank",
+      externalId: "445566778",
+      source: "webhook",
+      webhookDeliveryId: "wh-lapsed-1",
+      now: nov21,
+    });
+    setTbankFetchForTests(null);
+    expect(confirmed).toMatchObject({
+      ok: true,
+      paymentId: ensured.payment.id,
+    });
+    const [pay] = await db
+      .select()
+      .from(payments)
+      .where(eq(payments.id, ensured.payment.id));
+    expect(pay).toMatchObject({
+      status: "cancelled",
+      refundedAmountCents: ensured.payment.amountCents,
+    });
+  });
+
+  it("cancels orphan service payment on mock webhook", async () => {
+    await enable("storage");
+    const userId = await seedUser("orphan-mock");
+    const created = await createStorageOrder({
+      userId,
+      month: "2026-11",
+      startDay: 1,
+      now: nov18,
+    });
+    if (!created.ok) throw new Error("order");
+    const ensured = await ensurePaymentForServiceOrder(created.orderId, userId);
+    if (!ensured.ok || !ensured.payment) throw new Error("payment");
+    await cancelServiceOrder({
+      orderId: created.orderId,
+      actorUserId: userId,
+      viewer: "participant",
+      source: "user",
+      now: nov18,
+    });
+
+    const secret = process.env.PAYMENT_WEBHOOK_SECRET ?? "test-webhook-secret";
+    const res = await POST(
+      new Request("http://localhost/api/webhooks/payment/mock", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${secret}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          event_id: `mock-orphan-${created.orderId}`,
+          payment_id: ensured.payment.id,
+          status: "succeeded",
+        }),
+      }),
+      { params: Promise.resolve({ provider: "mock" }) },
+    );
+    expect(res.status).toBe(200);
+    const [pay] = await db
+      .select()
+      .from(payments)
+      .where(eq(payments.id, ensured.payment.id));
+    expect(pay).toMatchObject({
+      status: "cancelled",
+      refundedAmountCents: ensured.payment.amountCents,
+    });
+  });
+
   it("sends a partial Cancel with amount and leaves the order when Cancel fails", async () => {
     await enable("storage");
     process.env.BIKE_STORAGE_PRICE_RUB = "2000";
@@ -391,6 +496,56 @@ run("service payments", () => {
       Items?: { Name?: string }[];
     };
     expect(receipt.Items?.[0]?.Name).toMatch(/^Возврат: Хранение велосипеда/);
+  });
+
+  it("sends full Cancel with receipt for online rental refund", async () => {
+    await enable("rental");
+    process.env.BIKE_RENTAL_PRICE_RUB = "600";
+    const userId = await seedUser("rental-bank-full");
+    const coach = await seedUser("rental-bank-coach");
+    const { sessionId } = await seedPublishedAnnouncement();
+    await seedRegistration(userId, sessionId);
+    const pending = await createRentalOrder({ userId, sessionId, now: nov18 });
+    if (!pending.ok) throw new Error("order");
+    const ensured = await ensurePaymentForServiceOrder(pending.orderId, userId);
+    if (!ensured.ok || !ensured.payment) throw new Error("payment");
+    await db
+      .update(serviceOrders)
+      .set({ status: "active" })
+      .where(eq(serviceOrders.id, pending.orderId));
+    await db
+      .update(payments)
+      .set({
+        status: "succeeded",
+        provider: "tbank",
+        method: "online",
+        externalId: "554433221",
+        metadata: { receiptEmail: "rental@oval.local" },
+      })
+      .where(eq(payments.id, ensured.payment.id));
+
+    const calls: Record<string, unknown>[] = [];
+    setTbankFetchForTests(async (_url, init) => {
+      calls.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+      return Response.json({
+        Success: true,
+        ErrorCode: "0",
+        Status: "REFUNDED",
+      });
+    });
+    const refunded = await refundServiceOrder({
+      orderId: pending.orderId,
+      actorUserId: coach,
+      mode: "full",
+      now: nov18,
+    });
+    setTbankFetchForTests(null);
+    expect(refunded.ok).toBe(true);
+    expect(calls[0]?.Amount).toBe(ensured.payment.amountCents);
+    const receipt = calls[0]?.Receipt as {
+      Items?: { Name?: string }[];
+    };
+    expect(receipt.Items?.[0]?.Name).toMatch(/^Возврат: /);
   });
 
   it("fully refunds a club bike paid in cash", async () => {

@@ -195,10 +195,10 @@ run("tbank payment webhook", () => {
       .set({ paymentState: "paid" })
       .where(eq(registrations.id, regId));
 
-    const cancelCalls: string[] = [];
+    const cancelBodies: Record<string, unknown>[] = [];
     setTbankFetchForTests(async (_url, init) => {
-      const payload = JSON.parse(String(init?.body)) as { PaymentId?: string };
-      if (payload.PaymentId) cancelCalls.push(payload.PaymentId);
+      const payload = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      cancelBodies.push(payload);
       return new Response(
         JSON.stringify({
           Success: true,
@@ -213,7 +213,13 @@ run("tbank payment webhook", () => {
       "@/lib/training/session-service"
     );
     await refundRegistration({ registrationId: regId, actorUserId: userId });
-    expect(cancelCalls).toEqual(["555666777"]);
+    expect(cancelBodies).toHaveLength(1);
+    expect(cancelBodies[0]?.PaymentId).toBe("555666777");
+    expect(cancelBodies[0]?.Amount).toBe(3000);
+    const receipt = cancelBodies[0]?.Receipt as {
+      Items?: { Name?: string }[];
+    };
+    expect(receipt?.Items?.[0]?.Name).toMatch(/^Возврат: /);
     const reg = await db
       .select()
       .from(registrations)

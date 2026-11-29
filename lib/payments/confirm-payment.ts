@@ -195,10 +195,7 @@ export async function confirmPaymentSucceeded(params: {
     });
   } catch (error) {
     if (error instanceof ServicePaymentRejected) {
-      if (
-        payment.serviceOrderId &&
-        (params.source === "webhook" || payment.provider === "tbank")
-      ) {
+      if (payment.serviceOrderId && params.source === "webhook") {
         const reversed = await reverseOrphanServiceCapture({
           paymentId: payment.id,
           reason: error.message,

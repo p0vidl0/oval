@@ -3,10 +3,12 @@ import { db } from "@/lib/db/client";
 import {
   payments,
   paymentWebhookDeliveries,
+  registrations,
   serviceOrders,
   trainingSessions,
 } from "@/lib/db/schema";
 import {
+  paymentPurpose,
   paymentPurposeForOrder,
   serviceRefundReceiptItemName,
 } from "@/lib/payments/purpose";
@@ -52,6 +54,40 @@ export async function buildServiceRefundReceipt(
   const itemName = serviceRefundReceiptItemName(
     paymentPurposeForOrder({
       order: row.order,
+      session: row.session,
+    }).receiptItemName,
+  );
+  return buildTbankReceipt({
+    itemName,
+    amountCents,
+    contact: receiptContact(row.payment.metadata),
+  });
+}
+
+export async function buildTrainingRefundReceipt(
+  paymentId: string,
+  amountCents: number,
+): Promise<Record<string, unknown> | null> {
+  const rows = await db
+    .select({
+      payment: payments,
+      registration: registrations,
+      session: trainingSessions,
+    })
+    .from(payments)
+    .innerJoin(registrations, eq(payments.registrationId, registrations.id))
+    .innerJoin(
+      trainingSessions,
+      eq(registrations.trainingSessionId, trainingSessions.id),
+    )
+    .where(eq(payments.id, paymentId))
+    .limit(1);
+  const row = rows[0];
+  if (!row) return null;
+  const itemName = serviceRefundReceiptItemName(
+    paymentPurpose({
+      kind: "training",
+      registrationId: row.registration.id,
       session: row.session,
     }).receiptItemName,
   );

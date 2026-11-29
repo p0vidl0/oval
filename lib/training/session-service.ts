@@ -18,6 +18,7 @@ import { allocatePostSlug, instantForNewPostSlug } from "@/lib/feed/slug";
 import { getPaymentByRegistrationId } from "@/lib/payments/checkout";
 import { refundRegistrationInTx } from "@/lib/payments/refund-registration-db";
 import { refundProviderPaymentIfNeeded } from "@/lib/payments/refund-with-provider";
+import { buildTrainingRefundReceipt } from "@/lib/payments/reverse-capture";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -515,7 +516,13 @@ export async function refundRegistration(params: {
 }): Promise<{ sessionId: string }> {
   const pay = await getPaymentByRegistrationId(params.registrationId);
   if (pay) {
-    const bank = await refundProviderPaymentIfNeeded(pay.id);
+    const receipt = await buildTrainingRefundReceipt(pay.id, pay.amountCents);
+    const bank = await refundProviderPaymentIfNeeded(
+      pay.id,
+      receipt
+        ? { amountCents: pay.amountCents, receipt }
+        : { amountCents: pay.amountCents },
+    );
     if (!bank.ok) {
       fail(bank.error);
     }
