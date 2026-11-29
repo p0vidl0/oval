@@ -65,6 +65,7 @@ export async function confirmPaymentSucceeded(params: {
   }
 
   const now = new Date();
+  const registrationId = payment.registrationId;
 
   await db.transaction(async (tx) => {
     if (params.webhookDeliveryId) {
@@ -92,12 +93,15 @@ export async function confirmPaymentSucceeded(params: {
       })
       .where(eq(payments.id, payment.id));
 
+    // Платёж услуги не трогает запись: заказ активируется отдельно.
+    if (!registrationId) return;
+
     const updated = await tx
       .update(registrations)
       .set({ paymentState: "paid", updatedAt: now })
       .where(
         and(
-          eq(registrations.id, payment.registrationId),
+          eq(registrations.id, registrationId),
           eq(registrations.status, "active"),
           eq(registrations.paymentState, "due"),
         ),
@@ -106,7 +110,7 @@ export async function confirmPaymentSucceeded(params: {
     if (updated[0]) {
       await insertRegistrationEvents(tx, [
         {
-          registrationId: payment.registrationId,
+          registrationId,
           sessionId: updated[0].sessionId,
           kind: "payment_succeeded",
           payload: {
@@ -121,11 +125,13 @@ export async function confirmPaymentSucceeded(params: {
     }
   });
 
-  const regRows = await db
-    .select({ sessionId: registrations.trainingSessionId })
-    .from(registrations)
-    .where(eq(registrations.id, payment.registrationId))
-    .limit(1);
+  const regRows = registrationId
+    ? await db
+        .select({ sessionId: registrations.trainingSessionId })
+        .from(registrations)
+        .where(eq(registrations.id, registrationId))
+        .limit(1)
+    : [];
   const sessionId = regRows[0]?.sessionId;
   if (sessionId) {
     await publishSessionRegistrationsChanged(sessionId);
@@ -134,10 +140,10 @@ export async function confirmPaymentSucceeded(params: {
   try {
     await recordServerEvent({
       name: "payment_success",
-      path: `/cabinet/pay/${payment.registrationId}`,
+      path: registrationId ? `/cabinet/pay/${registrationId}` : "/cabinet",
       props: {
         paymentId: payment.id,
-        registrationId: payment.registrationId,
+        ...(registrationId ? { registrationId } : {}),
         sessionId,
         amountCents: payment.amountCents,
       },

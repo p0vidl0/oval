@@ -203,7 +203,7 @@ export async function mergeUsers(input: MergeUsersInput): Promise<string> {
         .from(payments)
         .where(inArray(payments.registrationId, allRegIds));
       for (const pay of payRows) {
-        payByRegId.set(pay.registrationId, pay);
+        if (pay.registrationId) payByRegId.set(pay.registrationId, pay);
       }
     }
 

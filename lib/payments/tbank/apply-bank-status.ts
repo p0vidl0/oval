@@ -49,7 +49,7 @@ export async function applyTbankStatusToPayment(
   if (status === "REVERSED") {
     const pay = await loadPayment(paymentId);
     if (!pay) return;
-    if (pay.status === "succeeded") {
+    if (pay.status === "succeeded" && pay.registrationId) {
       await refundRegistrationAfterProvider(pay.registrationId);
     } else if (pay.status === "pending" || pay.status === "failed") {
       await markPaymentFailed({
@@ -64,7 +64,7 @@ export async function applyTbankStatusToPayment(
   if (status === "REFUNDED") {
     const pay = await loadPayment(paymentId);
     if (!pay) return;
-    if (pay.status === "succeeded") {
+    if (pay.status === "succeeded" && pay.registrationId) {
       await refundRegistrationAfterProvider(pay.registrationId);
     }
     return;

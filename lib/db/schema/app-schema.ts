@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import {
   boolean,
+  check,
   index,
   integer,
   jsonb,
@@ -227,6 +228,158 @@ export const registrations = pgTable(
   ],
 );
 
+/** Хранение своего велосипеда или аренда велосипеда клуба. */
+export const serviceKindEnum = pgEnum("service_kind", ["storage", "rental"]);
+
+/** Заказ услуги: `pending` ждёт оплаты, `active` оплачен и действует. */
+export const serviceOrderStatusEnum = pgEnum("service_order_status", [
+  "pending",
+  "active",
+  "cancelled",
+  "refunded",
+]);
+
+/** Кто создал заказ: участник или тренер. */
+export const serviceOrderSourceEnum = pgEnum("service_order_source", [
+  "self",
+  "staff",
+]);
+
+/** Кто закрыл заказ (`status = cancelled`). */
+export const serviceOrderCancelSourceEnum = pgEnum(
+  "service_order_cancel_source",
+  ["user", "admin", "session_cancelled", "registration_cancelled"],
+);
+
+export const serviceOrderEventKindEnum = pgEnum("service_order_event_kind", [
+  "created",
+  "payment_succeeded",
+  "cancelled",
+  "refunded",
+  "partially_refunded",
+  "note_changed",
+]);
+
+/**
+ * Одна строка на вид услуги. Цен здесь нет: они в
+ * `BIKE_STORAGE_PRICE_RUB` и `BIKE_RENTAL_PRICE_RUB`.
+ */
+export const serviceTariffs = pgTable(
+  "service_tariffs",
+  {
+    kind: serviceKindEnum("kind").primaryKey(),
+    /** Только `rental`. `null` — без лимита мест на тренировку. */
+    rentalCapacity: integer("rental_capacity"),
+    enabled: boolean("enabled").notNull().default(false),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+    updatedBy: text("updated_by").references(() => user.id, {
+      onDelete: "set null",
+    }),
+  },
+  (table) => [
+    check(
+      "service_tariffs_rental_capacity_chk",
+      sql`${table.kind} = 'rental' OR ${table.rentalCapacity} IS NULL`,
+    ),
+  ],
+);
+
+/** Заказ хранения или аренды. Закрытие — статус, строку не удаляем. */
+export const serviceOrders = pgTable(
+  "service_orders",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "restrict" }),
+    kind: serviceKindEnum("kind").notNull(),
+    status: serviceOrderStatusEnum("status").notNull().default("pending"),
+    /** `YYYY-MM` по календарю клуба. Только хранение. */
+    periodMonth: text("period_month"),
+    periodStartsAt: timestamp("period_starts_at", { withTimezone: true }),
+    periodEndsAt: timestamp("period_ends_at", { withTimezone: true }),
+    trainingSessionId: text("training_session_id").references(
+      () => trainingSessions.id,
+      { onDelete: "restrict" },
+    ),
+    amountCents: integer("amount_cents").notNull(),
+    currency: text("currency").notNull().default("RUB"),
+    bikeNote: text("bike_note"),
+    refundedAmountCents: integer("refunded_amount_cents").notNull().default(0),
+    refundedAt: timestamp("refunded_at", { withTimezone: true }),
+    refundedBy: text("refunded_by").references(() => user.id, {
+      onDelete: "set null",
+    }),
+    source: serviceOrderSourceEnum("source").notNull().default("self"),
+    cancelledBy: serviceOrderCancelSourceEnum("cancelled_by"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [
+    check(
+      "service_orders_kind_shape_chk",
+      sql`(
+        ${table.kind} = 'storage'
+        AND ${table.periodMonth} IS NOT NULL
+        AND ${table.periodStartsAt} IS NOT NULL
+        AND ${table.periodEndsAt} IS NOT NULL
+        AND ${table.trainingSessionId} IS NULL
+      ) OR (
+        ${table.kind} = 'rental'
+        AND ${table.trainingSessionId} IS NOT NULL
+        AND ${table.periodMonth} IS NULL
+        AND ${table.periodStartsAt} IS NULL
+        AND ${table.periodEndsAt} IS NULL
+      )`,
+    ),
+    index("service_orders_session_status_idx").on(
+      table.trainingSessionId,
+      table.status,
+    ),
+    index("service_orders_user_idx").on(table.userId),
+    uniqueIndex("service_orders_user_month_open_uidx")
+      .on(table.userId, table.periodMonth)
+      .where(
+        sql`${table.kind} = 'storage' AND ${table.status} IN ('pending', 'active')`,
+      ),
+    uniqueIndex("service_orders_user_session_open_uidx")
+      .on(table.userId, table.trainingSessionId)
+      .where(
+        sql`${table.kind} = 'rental' AND ${table.status} IN ('pending', 'active')`,
+      ),
+  ],
+);
+
+/** Журнал заказа услуги. Пишется в той же транзакции, что и изменение. */
+export const serviceOrderEvents = pgTable(
+  "service_order_events",
+  {
+    id: text("id").primaryKey(),
+    orderId: text("order_id")
+      .notNull()
+      .references(() => serviceOrders.id, { onDelete: "restrict" }),
+    actorUserId: text("actor_user_id").references(() => user.id, {
+      onDelete: "set null",
+    }),
+    kind: serviceOrderEventKindEnum("kind").notNull(),
+    payload: jsonb("payload").$type<Record<string, unknown>>().default({}),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    index("service_order_events_order_idx").on(table.orderId, table.createdAt),
+  ],
+);
+
 export const paymentStatusEnum = pgEnum("payment_status", [
   "pending",
   "succeeded",
@@ -245,6 +398,13 @@ export const paymentMethodEnum = pgEnum("payment_method", [
   "moved",
 ]);
 
+/** За что платёж: тренировка или услуга. Ровно одна ссылка, по `kind`. */
+export const paymentKindEnum = pgEnum("payment_kind", [
+  "training",
+  "storage",
+  "rental",
+]);
+
 export const payments = pgTable(
   "payments",
   {
@@ -253,9 +413,12 @@ export const payments = pgTable(
       .notNull()
       .references(() => user.id, { onDelete: "restrict" }),
     registrationId: text("registration_id")
-      .notNull()
       .references(() => registrations.id, { onDelete: "restrict" })
       .unique(),
+    serviceOrderId: text("service_order_id")
+      .references(() => serviceOrders.id, { onDelete: "restrict" })
+      .unique(),
+    kind: paymentKindEnum("kind").notNull(),
     amountCents: integer("amount_cents").notNull(),
     currency: text("currency").notNull().default("RUB"),
     status: paymentStatusEnum("status").notNull().default("pending"),
@@ -264,6 +427,7 @@ export const payments = pgTable(
     externalId: text("external_id"),
     metadata: jsonb("metadata").$type<Record<string, unknown>>().default({}),
     paidAt: timestamp("paid_at", { withTimezone: true }),
+    refundedAmountCents: integer("refunded_amount_cents").notNull().default(0),
     createdAt: timestamp("created_at", { withTimezone: true })
       .defaultNow()
       .notNull(),
@@ -276,6 +440,14 @@ export const payments = pgTable(
     index("payments_user_idx").on(table.userId),
     index("payments_status_idx").on(table.status),
     index("payments_external_id_idx").on(table.externalId),
+    check(
+      "payments_kind_registration_chk",
+      sql`(${table.kind} = 'training') = (${table.registrationId} IS NOT NULL)`,
+    ),
+    check(
+      "payments_kind_service_order_chk",
+      sql`(${table.kind} <> 'training') = (${table.serviceOrderId} IS NOT NULL)`,
+    ),
   ],
 );
 

@@ -91,6 +91,7 @@ export async function ensurePaymentForRegistration(
       id,
       userId: registration.userId,
       registrationId: registration.id,
+      kind: "training",
       amountCents: session.priceCents,
       currency: session.currency,
       status: "pending",

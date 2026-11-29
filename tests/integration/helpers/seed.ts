@@ -90,6 +90,7 @@ export async function seedPendingPayment(
     id,
     userId,
     registrationId,
+    kind: "training",
     amountCents,
     currency: "RUB",
     status: "pending",

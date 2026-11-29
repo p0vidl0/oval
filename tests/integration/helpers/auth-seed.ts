@@ -67,6 +67,7 @@ export async function insertPayment(
     id,
     userId,
     registrationId,
+    kind: "training",
     amountCents,
     currency: "RUB",
     status,
