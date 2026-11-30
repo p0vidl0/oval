@@ -111,7 +111,7 @@ export function BookingRental({
       <input type="hidden" name="session_id" value={session.id} />
       <input type="hidden" name="return_to" value={returnTo} />
       <PendingSubmitButton
-        idle={`Велосипед клуба · ${formatPriceRub(rentalPriceCents)}`}
+        idle={`Аренда велосипеда · ${formatPriceRub(rentalPriceCents)}`}
         pendingLabel="Создаём…"
         className="nl-button"
       />

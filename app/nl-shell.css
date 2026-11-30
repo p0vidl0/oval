@@ -1515,6 +1515,13 @@ select.nl-input {
   flex: 1 0 100%;
 }
 
+/* Широкая карточка: кнопка аренды в одной строке с оплатой и отменой. */
+@container nl-card (min-width: 601px) {
+  form.nl-card__rental {
+    flex: 0 0 auto;
+  }
+}
+
 .nl-upcoming {
   margin-bottom: var(--space-4);
 }

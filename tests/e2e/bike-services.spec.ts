@@ -135,11 +135,11 @@ test.describe("bike services", () => {
 
     const card = page.locator(".nl-card", { hasText: title });
     await expect(
-      card.getByRole("button", { name: /Велосипед клуба/ }),
+      card.getByRole("button", { name: /Аренда велосипеда/ }),
     ).toBeVisible();
     await Promise.all([
       page.waitForURL(/\/cabinet\/pay\/service\//, { timeout: 20_000 }),
-      card.getByRole("button", { name: /Велосипед клуба/ }).click(),
+      card.getByRole("button", { name: /Аренда велосипеда/ }).click(),
     ]);
     const orderId = page.url().match(/\/cabinet\/pay\/service\/([^/?]+)/)?.[1];
     await mockPaymentSucceeded(
