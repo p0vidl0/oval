@@ -24,6 +24,8 @@ import { formatPriceRub } from "@/lib/format/datetime";
 
 const INITIAL: AdminFormState = { status: "idle" };
 
+const ACCEPT_STORAGE_PAYMENT_LABEL = "Принять оплату хранения";
+
 export function BikeTariffForms({
   storageEnabled,
   storagePriceCents,
@@ -74,7 +76,10 @@ function TariffToggle({
       ? "Сохранено"
       : toggleLabel;
   return (
-    <form action={action} className="nl-field">
+    <form
+      action={action}
+      className={`nl-field${kind === "rental" ? " nl-admin-bikes-tariffs__rental" : ""}`}
+    >
       <input type="hidden" name="kind" value={kind} />
       <input type="hidden" name="enabled" value={enabled ? "0" : "1"} />
       <p className="caption" style={{ color: "var(--ink-muted)" }}>
@@ -86,12 +91,20 @@ function TariffToggle({
           {state.message}
         </p>
       ) : null}
-      <ConfirmSubmitButton
-        label={buttonLabel}
-        pendingLabel="Сохраняем…"
-        confirmMessage={confirmMessage}
-        className={`nl-button nl-button--primary${pending ? " nl-button--pending" : ""}`}
-      />
+      <div className="nl-admin-bikes-toggle">
+        <ConfirmSubmitButton
+          label={buttonLabel}
+          pendingLabel="Сохраняем…"
+          confirmMessage={confirmMessage}
+          className={`nl-button nl-button--primary nl-admin-bikes-toggle__button${pending ? " nl-button--pending" : ""}`}
+        />
+        <span
+          className="nl-button nl-button--primary nl-admin-bikes-toggle__sizer"
+          aria-hidden="true"
+        >
+          {ACCEPT_STORAGE_PAYMENT_LABEL}
+        </span>
+      </div>
     </form>
   );
 }
@@ -107,8 +120,8 @@ export function AcceptStoragePaymentDialog({
 }) {
   return (
     <AdminDialog
-      title="Принять оплату хранения"
-      triggerLabel="Принять оплату хранения"
+      title={ACCEPT_STORAGE_PAYMENT_LABEL}
+      triggerLabel={ACCEPT_STORAGE_PAYMENT_LABEL}
       triggerClassName="nl-button nl-button--primary"
     >
       {(close) => (

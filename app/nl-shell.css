@@ -1340,6 +1340,30 @@ html {
   margin-bottom: var(--space-3);
 }
 
+.nl-admin-bikes-tariffs__rental {
+  margin-top: var(--space-6);
+}
+
+.nl-admin-bikes-toggle {
+  display: inline-grid;
+  align-self: start;
+}
+
+.nl-admin-bikes-toggle__button,
+.nl-admin-bikes-toggle__sizer {
+  grid-area: 1 / 1;
+}
+
+.nl-admin-bikes-toggle__button {
+  width: 100%;
+}
+
+/* Невидимая копия подписи «Принять оплату хранения» задаёт ту же ширину. */
+.nl-admin-bikes-toggle__sizer {
+  visibility: hidden;
+  pointer-events: none;
+}
+
 .nl-dialog__panel--wide {
   width: min(560px, 100%);
 }
