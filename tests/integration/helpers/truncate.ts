@@ -19,6 +19,7 @@ export async function truncateAppTables() {
       training_sessions,
       feed_posts,
       email_otp_send_log,
+      user_settings,
       user_merges,
       session,
       account,

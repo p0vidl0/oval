@@ -650,6 +650,20 @@ export const userMerges = pgTable(
   ],
 );
 
+/** Пользовательские настройки; одна строка на user. Нет строки — дефолты приложения. */
+export const userSettings = pgTable("user_settings", {
+  userId: text("user_id")
+    .primaryKey()
+    .references(() => user.id, { onDelete: "restrict" }),
+  bikeRentalOfferEnabled: boolean("bike_rental_offer_enabled")
+    .notNull()
+    .default(true),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .defaultNow()
+    .$onUpdate(() => new Date())
+    .notNull(),
+});
+
 /** Audit of OTP emails sent via SMTP (rate-limit / quota protection). */
 export const emailOtpSendLog = pgTable(
   "email_otp_send_log",

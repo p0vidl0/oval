@@ -3,6 +3,7 @@ import {
   type UserSessionRental,
 } from "@/lib/bike-services/queries";
 import { listServiceTariffs } from "@/lib/bike-services/tariffs";
+import { getUserSettings } from "@/lib/user-settings/queries";
 
 export type FeedLiveRentalOrder = {
   id: string;
@@ -29,12 +30,14 @@ export type FeedLiveRental = {
 export function presentFeedRental(
   tariff: { enabled: boolean; priceCents: number; capacity: number | null },
   state: UserSessionRental | undefined,
+  bikeRentalOfferEnabled = true,
 ): FeedLiveRental | null {
   const order = state?.order ?? null;
   const actionable = order?.status === "pending" || order?.status === "active";
-  if (!tariff.enabled && !actionable) return null;
+  const offerOn = tariff.enabled && bikeRentalOfferEnabled;
+  if (!offerOn && !actionable) return null;
   return {
-    enabled: tariff.enabled,
+    enabled: offerOn,
     priceCents: tariff.priceCents,
     capacity: tariff.capacity,
     taken: state?.taken ?? 0,
@@ -58,9 +61,10 @@ export async function loadRentalSnapshots(
   const ids = [...new Set(sessionIds)];
   const map = new Map<string, FeedLiveRental | null>();
   if (ids.length === 0) return map;
-  const [tariffs, states] = await Promise.all([
+  const [tariffs, states, settings] = await Promise.all([
     listServiceTariffs(),
     listUserRentalsBySession(userId, ids),
+    getUserSettings(userId),
   ]);
   for (const id of ids) {
     map.set(
@@ -72,6 +76,7 @@ export async function loadRentalSnapshots(
           capacity: tariffs.rental.rentalCapacity,
         },
         states.get(id),
+        settings.bikeRentalOfferEnabled,
       ),
     );
   }

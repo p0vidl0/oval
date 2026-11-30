@@ -41,6 +41,7 @@ import {
   isRegistrationOpen,
   REGISTRATION_BLOCK_MESSAGES,
 } from "@/lib/training/registration-rules";
+import { isBikeRentalOfferEnabled } from "@/lib/user-settings/queries";
 
 export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -118,6 +119,9 @@ export async function createRentalOrder(params: {
   now?: Date;
 }): Promise<Result<{ orderId: string; amountCents: number }>> {
   const now = params.now ?? new Date();
+  if (!(await isBikeRentalOfferEnabled(params.userId))) {
+    return { ok: false, error: "Вы отключили предложение аренды" };
+  }
   try {
     return await database.transaction(async (tx) => {
       const gate = await prepareRental(tx, {

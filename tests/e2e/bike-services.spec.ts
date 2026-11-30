@@ -121,6 +121,41 @@ test.describe("bike services", () => {
     await expect(page).toHaveURL(/\/cabinet#bike/);
   });
 
+  test("participant turns off rental offer and hides the feed button", async ({
+    page,
+  }) => {
+    const suffix = runId();
+    await enableBikeTariffs();
+    const { id, email } = await insertBikeParticipant(suffix);
+    const { sessionId, title } = await seedRentalAnnouncement(suffix);
+    await seedRegistrationForSession(id, sessionId);
+    await loginWithEmailOtp(page, email, "/feed");
+    await page.goto("/feed");
+
+    const card = page.locator(".nl-card", { hasText: title });
+    const rentalButton = card.getByRole("button", {
+      name: /Аренда велосипеда/,
+    });
+    await expect(rentalButton).toBeVisible();
+
+    await page.goto("/cabinet");
+    const offer = page.getByTestId("cabinet-bike-rental-offer");
+    await expect(offer).toContainText("включено");
+    await offer.getByRole("button", { name: "Не предлагать аренду" }).click();
+    await expect(offer).toContainText("выключено", { timeout: 15_000 });
+
+    await page.goto("/feed");
+    await expect(card).toBeVisible();
+    await expect(rentalButton).not.toBeVisible();
+
+    await page.goto("/cabinet");
+    await offer.getByRole("button", { name: "Предлагать аренду" }).click();
+    await expect(offer).toContainText("включено", { timeout: 15_000 });
+
+    await page.goto("/feed");
+    await expect(rentalButton).toBeVisible();
+  });
+
   test("registered participant rents a bike from the feed card", async ({
     page,
     request,

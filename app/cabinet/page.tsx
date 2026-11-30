@@ -4,6 +4,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { SignOutButton } from "@/app/cabinet/sign-out-button";
 import { AuthMethodsPanel } from "@/components/cabinet/auth-methods-panel";
+import { BikeRentalOfferSetting } from "@/components/cabinet/bike-rental-offer-setting";
 import { BikeServicesPanel } from "@/components/cabinet/bike-services-panel";
 import { BookingRental } from "@/components/cabinet/booking-rental";
 import {
@@ -49,6 +50,7 @@ import {
   listUserRegistrationHistory,
   listUserRegistrations,
 } from "@/lib/training/registrations";
+import { getUserSettings } from "@/lib/user-settings/queries";
 
 export const metadata: Metadata = {
   title: { absolute: pageDocumentTitle("Личный кабинет") },
@@ -131,7 +133,11 @@ export default async function CabinetPage({ searchParams }: Props) {
   const attendedThisYear = await countUserAttendance(session.user.id, year);
   const payments = await listUserPayments(session.user.id);
   const now = new Date();
-  const bike = await getUserBikeState(session.user.id, now);
+  const [bike, userSettings] = await Promise.all([
+    getUserBikeState(session.user.id, now),
+    getUserSettings(session.user.id),
+  ]);
+  const rentalOfferEnabled = userSettings.bikeRentalOfferEnabled;
 
   const upcoming = registrations.filter(
     (r) => r.session.startsAt >= now && r.session.status === "scheduled",
@@ -265,7 +271,9 @@ export default async function CabinetPage({ searchParams }: Props) {
                               <BookingRental
                                 session={training}
                                 now={now}
-                                rentalEnabled={bike.rentalEnabled}
+                                rentalEnabled={
+                                  bike.rentalEnabled && rentalOfferEnabled
+                                }
                                 rentalPriceCents={bike.rentalPriceCents}
                                 rentalCapacity={bike.rentalCapacity}
                                 rental={rentalsBySession.get(training.id)}
@@ -415,6 +423,17 @@ export default async function CabinetPage({ searchParams }: Props) {
                   name={session.user.name ?? ""}
                   email={session.user.email?.trim() || "Email не указан"}
                   rosterNameVisible={rosterNameVisible}
+                />
+              </div>
+            </section>
+
+            <section className="nl-cabinet-section">
+              <h2 className="nl-display nl-cabinet-section__title">
+                Аренда велосипеда
+              </h2>
+              <div className="nl-aside-card">
+                <BikeRentalOfferSetting
+                  bikeRentalOfferEnabled={rentalOfferEnabled}
                 />
               </div>
             </section>

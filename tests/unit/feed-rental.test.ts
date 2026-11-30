@@ -32,6 +32,10 @@ describe("presentFeedRental", () => {
     });
   });
 
+  it("hides the offer when the user turned off rental suggestions", () => {
+    expect(presentFeedRental(tariff, state(null), false)).toBeNull();
+  });
+
   it("hides the offer when rental is off and there is nothing to pay", () => {
     expect(
       presentFeedRental({ ...tariff, enabled: false }, state(null)),
@@ -45,6 +49,13 @@ describe("presentFeedRental", () => {
     expect(
       presentFeedRental({ ...tariff, enabled: false }, state("pending")),
     ).toMatchObject({
+      enabled: false,
+      order: { id: "order-1", status: "pending" },
+    });
+  });
+
+  it("keeps a pending order when the user turned off rental suggestions", () => {
+    expect(presentFeedRental(tariff, state("pending"), false)).toMatchObject({
       enabled: false,
       order: { id: "order-1", status: "pending" },
     });
