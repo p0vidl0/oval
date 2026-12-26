@@ -14,7 +14,10 @@ import {
   serviceOrders,
 } from "@/lib/db/schema";
 import { insertRegistrationEvents } from "@/lib/domain/registration/events";
-import { reverseOrphanServiceCapture } from "@/lib/payments/reverse-capture";
+import {
+  reverseOrphanServiceCapture,
+  reverseOrphanTrainingCapture,
+} from "@/lib/payments/reverse-capture";
 import { readTrainingEquipmentMeta } from "@/lib/payments/training-equipment-metadata";
 import { publishSessionRegistrationsChanged } from "@/lib/realtime/publish-session-registrations-changed";
 
@@ -26,6 +29,13 @@ class ServicePaymentRejected extends Error {
   constructor(message: string) {
     super(message);
     this.name = "ServicePaymentRejected";
+  }
+}
+
+class TrainingPaymentRejected extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "TrainingPaymentRejected";
   }
 }
 
@@ -107,6 +117,22 @@ export async function confirmPaymentSucceeded(params: {
         }
       }
 
+      if (payment.kind === "training" && payment.registrationId) {
+        const regRows = await tx
+          .select()
+          .from(registrations)
+          .where(eq(registrations.id, payment.registrationId))
+          .for("update");
+        const registration = regRows[0];
+        if (
+          !registration ||
+          registration.status !== "active" ||
+          registration.paymentState !== "due"
+        ) {
+          throw new TrainingPaymentRejected("Запись недоступна для оплаты");
+        }
+      }
+
       if (params.webhookDeliveryId) {
         const deliveryKey = `${params.provider}:${params.webhookDeliveryId}`;
         await tx.insert(paymentWebhookDeliveries).values({
@@ -144,22 +170,23 @@ export async function confirmPaymentSucceeded(params: {
             ),
           )
           .returning({ sessionId: registrations.trainingSessionId });
-        if (updated[0]) {
-          await insertRegistrationEvents(tx, [
-            {
-              registrationId: payment.registrationId,
-              sessionId: updated[0].sessionId,
-              kind: "payment_succeeded",
-              payload: {
-                paymentId: payment.id,
-                amountCents: payment.amountCents,
-                source: params.source ?? "webhook",
-                method: params.method ?? payment.method,
-              },
-              actorUserId: params.actorUserId ?? null,
-            },
-          ]);
+        if (!updated[0]) {
+          throw new TrainingPaymentRejected("Запись недоступна для оплаты");
         }
+        await insertRegistrationEvents(tx, [
+          {
+            registrationId: payment.registrationId,
+            sessionId: updated[0].sessionId,
+            kind: "payment_succeeded",
+            payload: {
+              paymentId: payment.id,
+              amountCents: payment.amountCents,
+              source: params.source ?? "webhook",
+              method: params.method ?? payment.method,
+            },
+            actorUserId: params.actorUserId ?? null,
+          },
+        ]);
         const equipment = readTrainingEquipmentMeta(payment.metadata);
         if (equipment.equipmentOrderId) {
           const activated = await tx
@@ -245,6 +272,24 @@ export async function confirmPaymentSucceeded(params: {
         }
       }
       return { ok: false, error: error.message };
+    }
+    if (error instanceof TrainingPaymentRejected) {
+      const reversed = await reverseOrphanTrainingCapture({
+        paymentId: payment.id,
+        reason: error.message,
+        now,
+        webhookDeliveryId: params.webhookDeliveryId,
+        provider: params.provider,
+        webhookPayload: params.webhookPayload,
+      });
+      if (reversed.ok) {
+        return {
+          ok: true,
+          alreadyProcessed: false,
+          paymentId: payment.id,
+        };
+      }
+      return { ok: false, error: reversed.error };
     }
     throw error;
   }

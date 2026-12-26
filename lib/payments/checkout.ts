@@ -128,7 +128,9 @@ export async function getTrainingPaymentForRegistration(
       .from(payments)
       .where(eq(payments.registrationId, currentId))
       .limit(1);
-    if (payRows[0]) return payRows[0];
+    const payment = payRows[0];
+    // На цели после переноса может остаться отменённый checkout — это не покупка.
+    if (payment && payment.status === "succeeded") return payment;
     const regRows = await executor
       .select({
         transferredFromRegistrationId:

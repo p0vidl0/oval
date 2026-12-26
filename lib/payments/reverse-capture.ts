@@ -170,3 +170,74 @@ export async function reverseOrphanServiceCapture(params: {
 
   return { ok: true };
 }
+
+/**
+ * Банк уже списал деньги, а запись тренировки оплатить нельзя — Cancel с чеком.
+ * Идемпотентно: повторный вызов при уже отменённом платеже — ok.
+ */
+export async function reverseOrphanTrainingCapture(params: {
+  paymentId: string;
+  reason: string;
+  now?: Date;
+  webhookDeliveryId?: string;
+  provider?: string;
+  webhookPayload?: Record<string, unknown>;
+}): Promise<{ ok: true } | { ok: false; error: string }> {
+  const now = params.now ?? new Date();
+  const payRows = await db
+    .select()
+    .from(payments)
+    .where(eq(payments.id, params.paymentId))
+    .limit(1);
+  const payment = payRows[0];
+  if (!payment) return { ok: false, error: "Payment not found" };
+  if (payment.status === "cancelled") return { ok: true };
+  if (payment.status === "succeeded") {
+    return { ok: false, error: "Payment already succeeded" };
+  }
+  if (payment.kind !== "training" || !payment.registrationId) {
+    return { ok: false, error: "Not a training payment" };
+  }
+
+  const receipt = await buildTrainingRefundReceipt(
+    payment.id,
+    payment.amountCents,
+  );
+  const bank = await cancelTbankPaymentCapture(payment.id, {
+    amountCents: payment.amountCents,
+    receipt: receipt ?? undefined,
+    allowPending: true,
+  });
+  if (!bank.ok) return bank;
+
+  await db
+    .update(payments)
+    .set({
+      status: "cancelled",
+      refundedAmountCents: payment.amountCents,
+      metadata: {
+        ...(payment.metadata ?? {}),
+        autoRefundReason: params.reason,
+        autoRefundedAt: now.toISOString(),
+        tbankStatus: "REFUNDED",
+      },
+      updatedAt: now,
+    })
+    .where(eq(payments.id, payment.id));
+
+  if (params.webhookDeliveryId && params.provider) {
+    const deliveryKey = `${params.provider}:${params.webhookDeliveryId}`;
+    try {
+      await db.insert(paymentWebhookDeliveries).values({
+        id: deliveryKey,
+        provider: params.provider,
+        paymentId: payment.id,
+        payload: params.webhookPayload ?? {},
+      });
+    } catch {
+      // доставка уже учтена
+    }
+  }
+
+  return { ok: true };
+}

@@ -651,7 +651,7 @@ export async function refundRegistration(params: {
         : { amountCents: pay.amountCents },
     );
     if (!bank.ok) {
-      await clearRefundClaim(pay.id);
+      await clearRefundClaim(pay.id, claimed.claimId);
       fail(bank.error);
     }
   }

@@ -12,10 +12,24 @@ function fail(message: string): never {
   throw new Error(message);
 }
 
+const REFUND_CLAIM_TTL_MS = 5 * 60 * 1000;
+
 export function isRefundClaimed(
   metadata: Record<string, unknown> | null | undefined,
+  now = new Date(),
 ): boolean {
-  return typeof metadata?.refundClaimedAt === "string";
+  if (typeof metadata?.refundClaimedAt !== "string") return false;
+  const claimedAt = Date.parse(metadata.refundClaimedAt);
+  if (Number.isNaN(claimedAt)) return true;
+  return now.getTime() - claimedAt < REFUND_CLAIM_TTL_MS;
+}
+
+function refundClaimIdOf(
+  metadata: Record<string, unknown> | null | undefined,
+): string | null {
+  return typeof metadata?.refundClaimId === "string"
+    ? metadata.refundClaimId
+    : null;
 }
 
 function withoutRefundClaim(
@@ -23,6 +37,7 @@ function withoutRefundClaim(
 ): Record<string, unknown> {
   const next = { ...(metadata ?? {}) };
   delete next.refundClaimedAt;
+  delete next.refundClaimId;
   return next;
 }
 
@@ -31,7 +46,12 @@ export async function claimRefundForRegistration(
   registrationId: string,
 ): Promise<
   | { kind: "already"; sessionId: string }
-  | { kind: "ready"; sessionId: string; payment: PaymentRow | null }
+  | {
+      kind: "ready";
+      sessionId: string;
+      payment: PaymentRow | null;
+      claimId: string | null;
+    }
 > {
   return db.transaction(async (tx) => {
     const rows = await tx
@@ -49,7 +69,12 @@ export async function claimRefundForRegistration(
 
     const pay = await getTrainingPaymentForRegistration(registrationId, tx);
     if (!pay) {
-      return { kind: "ready", sessionId: reg.trainingSessionId, payment: null };
+      return {
+        kind: "ready",
+        sessionId: reg.trainingSessionId,
+        payment: null,
+        claimId: null,
+      };
     }
     const locked = await tx
       .select()
@@ -57,10 +82,15 @@ export async function claimRefundForRegistration(
       .where(eq(payments.id, pay.id))
       .for("update");
     const payment = locked[0] ?? pay;
+    if (isRefundClaimed(payment.metadata)) {
+      fail("Возврат уже выполняется");
+    }
     const claimedAt = new Date().toISOString();
+    const claimId = crypto.randomUUID();
     const metadata = {
-      ...(payment.metadata ?? {}),
+      ...withoutRefundClaim(payment.metadata),
       refundClaimedAt: claimedAt,
+      refundClaimId: claimId,
     };
     await tx
       .update(payments)
@@ -70,11 +100,16 @@ export async function claimRefundForRegistration(
       kind: "ready",
       sessionId: reg.trainingSessionId,
       payment: { ...payment, metadata },
+      claimId,
     };
   });
 }
 
-export async function clearRefundClaim(paymentId: string) {
+export async function clearRefundClaim(
+  paymentId: string,
+  claimId: string | null,
+) {
+  if (!claimId) return;
   await db.transaction(async (tx) => {
     const rows = await tx
       .select()
@@ -82,7 +117,7 @@ export async function clearRefundClaim(paymentId: string) {
       .where(eq(payments.id, paymentId))
       .for("update");
     const payment = rows[0];
-    if (!payment || !isRefundClaimed(payment.metadata)) return;
+    if (!payment || refundClaimIdOf(payment.metadata) !== claimId) return;
     await tx
       .update(payments)
       .set({
