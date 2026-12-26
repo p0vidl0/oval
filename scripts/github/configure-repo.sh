@@ -56,8 +56,10 @@ else
 fi
 
 log "branch protection on $BRANCH"
-# Job names from .github/workflows/ci.yml (see checks on any green PR if these fail).
-CHECKS_JSON="$(jq -n --args '[$ARGS.positional[] | {context: ., app_id: -1}]' unit integration)"
+# Job names from .github/workflows/ci.yml; app_id 15368 = GitHub Actions (not any publisher).
+GITHUB_ACTIONS_APP_ID=15368
+CHECKS_JSON="$(jq -n --argjson app "$GITHUB_ACTIONS_APP_ID" --args \
+  '[$ARGS.positional[] | {context: ., app_id: $app}]' unit integration)"
 
 gh api \
   --method PUT \
