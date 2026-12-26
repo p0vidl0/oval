@@ -34,9 +34,12 @@ export function cabinetPaymentRow(
   const price = formatPriceRub(input.amountCents, input.currency);
   const status = cabinetPaymentStatus(input);
   if (input.kind === "training") {
+    const withEquipment = input.metadata?.withEquipment === true;
     return {
       leading: formatListDay(input.startsAt),
-      title: `${input.title} · ${price}`,
+      title: withEquipment
+        ? `${input.title} · с инвентарём · ${price}`
+        : `${input.title} · ${price}`,
       ...status,
     };
   }

@@ -20,6 +20,12 @@ test("login, register, webhook pay, cabinet", async ({ page, request }) => {
   ]);
 
   await expect(page.getByTestId("checkout-title")).toBeVisible();
+  const choice = page.getByTestId("checkout-equipment-choice");
+  if ((await choice.count()) > 0) {
+    await expect(
+      choice.getByRole("radio", { name: /Обычная тренировка/ }),
+    ).toBeChecked();
+  }
   const checkoutUrl = page.url();
   const regMatch = checkoutUrl.match(/\/cabinet\/pay\/([^/?]+)/);
   expect(regMatch?.[1]).toBeTruthy();

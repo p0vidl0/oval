@@ -7,6 +7,10 @@ import {
   getTbankTerminalKey,
 } from "@/lib/payments/tbank/config";
 import { parseTbankOrderId } from "@/lib/payments/tbank/order-id";
+import {
+  isStaleTbankProviderPayment,
+  reverseStaleTbankCapture,
+} from "@/lib/payments/tbank/stale-checkout";
 import { verifyTbankToken } from "@/lib/payments/tbank/token";
 
 function okResponse(): Response {
@@ -14,6 +18,23 @@ function okResponse(): Response {
     status: 200,
     headers: { "Content-Type": "text/plain; charset=utf-8" },
   });
+}
+
+async function recordDelivery(
+  deliveryKey: string,
+  paymentId: string,
+  payload: Record<string, unknown>,
+) {
+  try {
+    await db.insert(paymentWebhookDeliveries).values({
+      id: deliveryKey,
+      provider: "tbank",
+      paymentId,
+      payload,
+    });
+  } catch {
+    // уже вставлено
+  }
 }
 
 export async function handleTbankPaymentNotification(
@@ -86,11 +107,44 @@ export async function handleTbankPaymentNotification(
   if (!pay || pay.provider !== "tbank") {
     return okResponse();
   }
-  if (
+
+  const amountMismatch =
     amount !== undefined &&
     amount !== pay.amountCents &&
-    status !== "PARTIAL_REFUNDED"
+    status !== "PARTIAL_REFUNDED";
+  const staleCapture = isStaleTbankProviderPayment(pay, providerPaymentId);
+  const cancelledPaymentCapture =
+    pay.status === "cancelled" && status === "CONFIRMED";
+
+  if (
+    status === "CONFIRMED" &&
+    bankReportedSuccess !== false &&
+    (amountMismatch || staleCapture || cancelledPaymentCapture)
   ) {
+    console.warn(
+      "[tbank webhook] stale or mismatched capture",
+      paymentId,
+      providerPaymentId,
+      amount,
+      pay.amountCents,
+    );
+    const reversed = await reverseStaleTbankCapture({
+      providerPaymentId,
+      amountCents: amount,
+    });
+    if (!reversed.ok) {
+      return new Response("Retry", { status: 500 });
+    }
+    await recordDelivery(deliveryKey, paymentId, body);
+    return okResponse();
+  }
+
+  if (staleCapture) {
+    await recordDelivery(deliveryKey, paymentId, body);
+    return okResponse();
+  }
+
+  if (amountMismatch) {
     console.warn(
       "[tbank webhook] amount mismatch",
       paymentId,
@@ -100,27 +154,22 @@ export async function handleTbankPaymentNotification(
     return okResponse();
   }
 
-  await applyTbankStatusToPayment(paymentId, status, {
+  const applied = await applyTbankStatusToPayment(paymentId, status, {
     webhookDeliveryId: deliveryId,
     webhookPayload: body,
     providerPaymentId,
     bankReportedSuccess,
     bankAmount: amount,
   });
+  if (!applied.ok) {
+    console.warn("[tbank webhook] confirm failed", paymentId, applied.error);
+    return new Response("Retry", { status: 500 });
+  }
 
   const confirmHandledElsewhere =
     status === "CONFIRMED" && bankReportedSuccess !== false;
   if (!confirmHandledElsewhere) {
-    try {
-      await db.insert(paymentWebhookDeliveries).values({
-        id: deliveryKey,
-        provider: "tbank",
-        paymentId,
-        payload: body,
-      });
-    } catch {
-      // уже вставлено (confirmPaymentSucceeded или повтор)
-    }
+    await recordDelivery(deliveryKey, paymentId, body);
   }
 
   return okResponse();

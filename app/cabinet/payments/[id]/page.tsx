@@ -122,6 +122,7 @@ function purposeOf(
       kind: "training",
       registrationId: row.registration.id,
       session: row.session,
+      withEquipment: row.payment.metadata?.withEquipment === true,
     });
   }
   return paymentPurposeForOrder({

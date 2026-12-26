@@ -35,8 +35,8 @@ export function BikeRentalOfferSetting({
   const phase = pending ? "pending" : showSaved ? "saved" : "idle";
   const nextEnabled = bikeRentalOfferEnabled ? "0" : "1";
   const idleLabel = bikeRentalOfferEnabled
-    ? "Не предлагать аренду"
-    : "Предлагать аренду";
+    ? "Не предлагать инвентарь"
+    : "Предлагать инвентарь";
 
   return (
     <form

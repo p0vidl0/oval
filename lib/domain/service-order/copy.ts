@@ -160,9 +160,9 @@ export function historyRentalSuffix(
 ): string {
   if (!order) return "";
   if (order.status === "active") {
-    return ` · велосипед клуба ${formatPriceRub(order.amountCents, order.currency ?? "RUB")}`;
+    return " · с инвентарём";
   }
-  if (order.status === "refunded") return " · велосипед клуба — возврат";
+  if (order.status === "refunded") return " · с инвентарём — возврат";
   return "";
 }
 

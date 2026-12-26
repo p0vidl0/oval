@@ -52,6 +52,13 @@ const NO_ACTIONS: ServiceOrderActions = {
   refund: false,
 };
 
+/** Заказ инвентаря внутри платежа тренировки: отдельных действий нет. */
+export function withoutServiceOrderActions(
+  view: ServiceOrderView,
+): ServiceOrderView {
+  return { ...view, actions: NO_ACTIONS };
+}
+
 /**
  * Подпись, цвет и действия заказа. Экраны и сервис не сравнивают статусы сами.
  */

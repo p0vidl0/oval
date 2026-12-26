@@ -6,7 +6,7 @@ import { PaymentCheckoutTracker } from "@/components/analytics/payment-checkout-
 import { NlShell } from "@/components/nl/shell";
 import { NlStatus } from "@/components/nl/status";
 import { BackLink } from "@/components/nl/ui";
-import { PaymentCheckoutPanel } from "@/components/payments/checkout-panel";
+import { TrainingPaymentCheckoutPanel } from "@/components/payments/training-payment-checkout-panel";
 import { getServerSession } from "@/lib/auth/session";
 import { db } from "@/lib/db/client";
 import { user } from "@/lib/db/schema";
@@ -20,6 +20,8 @@ import { paymentStatusLabel } from "@/lib/payments/status";
 import { syncTbankPaymentFromProvider } from "@/lib/payments/tbank/apply-bank-status";
 import { tbankFailureHint } from "@/lib/payments/tbank/failure-hint";
 import { isTbankProviderPaymentId } from "@/lib/payments/tbank/payment-id";
+import { loadTrainingCheckoutEquipmentView } from "@/lib/payments/training-equipment-checkout";
+import { readTrainingEquipmentMeta } from "@/lib/payments/training-equipment-metadata";
 import { pageDocumentTitle } from "@/lib/site/public-origin";
 
 export const metadata: Metadata = {
@@ -92,6 +94,13 @@ export default async function CheckoutPage({ params }: Props) {
     activePayment.status === "pending" &&
     isTbankProviderPaymentId(activePayment.externalId);
 
+  const equipment = await loadTrainingCheckoutEquipmentView({
+    userId: session.user.id,
+    sessionId: training.id,
+    trainingPriceCents: training.priceCents,
+    currency: training.currency,
+  });
+
   return (
     <NlShell tab="cabinet">
       <PaymentCheckoutTracker
@@ -121,44 +130,37 @@ export default async function CheckoutPage({ params }: Props) {
               {formatDateTimeRu(training.startsAt)}
             </dd>
           </div>
-          <div>
-            <dt className="nl-label">Сумма</dt>
-            <dd className="nl-mono" style={{ fontSize: 20 }}>
-              {formatPriceRub(
-                activePayment.amountCents,
-                activePayment.currency,
-              )}
-            </dd>
-          </div>
-          <div>
-            <dt className="nl-label">Статус</dt>
-            <dd>
-              {activePayment.status === "pending" ? (
-                <NlStatus variant="due">
-                  Ждёт оплаты ·{" "}
+          {activePayment.status === "pending" ||
+          activePayment.status === "failed" ? null : (
+            <>
+              <div>
+                <dt className="nl-label">Сумма</dt>
+                <dd className="nl-mono" style={{ fontSize: 20 }}>
                   {formatPriceRub(
                     activePayment.amountCents,
                     activePayment.currency,
                   )}
-                </NlStatus>
-              ) : activePayment.status === "succeeded" ? (
-                <NlStatus paid>Оплачено</NlStatus>
-              ) : activePayment.status === "failed" ? (
-                <NlStatus variant="due">
-                  {paymentStatusLabel(activePayment)}
-                </NlStatus>
-              ) : (
-                activePayment.status
-              )}
-            </dd>
-          </div>
+                </dd>
+              </div>
+              <div>
+                <dt className="nl-label">Статус</dt>
+                <dd>
+                  {activePayment.status === "succeeded" ? (
+                    <NlStatus paid>Оплачено</NlStatus>
+                  ) : (
+                    activePayment.status
+                  )}
+                </dd>
+              </div>
+            </>
+          )}
         </dl>
 
-        {(activePayment.status === "pending" ||
-          activePayment.status === "failed") &&
-        tbankLive ? (
-          <PaymentCheckoutPanel
-            subject={{ kind: "training", registrationId }}
+        {activePayment.status === "pending" ||
+        activePayment.status === "failed" ? (
+          <TrainingPaymentCheckoutPanel
+            registrationId={registrationId}
+            equipment={equipment}
             needsReceiptContact={needsReceiptContact}
             initialChecking={initialChecking}
             paymentFailed={activePayment.status === "failed"}
@@ -167,6 +169,17 @@ export default async function CheckoutPage({ params }: Props) {
                 ? tbankFailureHint(activePayment.metadata)
                 : undefined
             }
+            displayAmountCents={activePayment.amountCents}
+            currency={activePayment.currency}
+            initialWithEquipment={
+              readTrainingEquipmentMeta(activePayment.metadata).withEquipment
+            }
+            paymentStatusLabel={
+              activePayment.status === "failed"
+                ? paymentStatusLabel(activePayment)
+                : undefined
+            }
+            bankCheckout={tbankLive}
           />
         ) : null}
 

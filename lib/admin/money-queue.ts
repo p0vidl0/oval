@@ -26,6 +26,7 @@ import {
   currentClubMonth,
   shiftClubMonth,
 } from "@/lib/domain/service-order/pricing";
+import { listEquipmentOrderIdsLinkedToTrainingPayments } from "@/lib/payments/training-equipment-checkout";
 
 export type MoneyTab = "unpaid" | "refunds";
 export type MoneyKind = "all" | "training" | "rental" | "storage";
@@ -153,7 +154,12 @@ async function loadRentals(tab: MoneyTab, now: Date): Promise<AdminMoneyRow[]> {
           eq(serviceOrders.status, "pending"),
         );
   const rows = await serviceQuery().where(where);
-  return rows.map((row) => serviceRow(row, now));
+  const bundled = await listEquipmentOrderIdsLinkedToTrainingPayments(
+    rows.map((row) => row.order.id),
+  );
+  return rows
+    .filter((row) => !bundled.has(row.order.id))
+    .map((row) => serviceRow(row, now));
 }
 
 async function loadStorage(now: Date): Promise<AdminMoneyRow[]> {

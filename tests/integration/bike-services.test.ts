@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { getUserBikeState } from "@/lib/bike-services/queries";
 import {
   createRentalOrder,
@@ -46,6 +46,10 @@ const run = process.env.OVAL_INTEGRATION === "1" ? describe : describe.skip;
 
 run("bike services", () => {
   useIntegrationDb();
+
+  beforeEach(() => {
+    process.env.PAYMENT_PROVIDER = "mock";
+  });
 
   it("prices storage from the start day and rejects a second open order", async () => {
     await enable("storage");

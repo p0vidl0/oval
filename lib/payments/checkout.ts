@@ -12,6 +12,10 @@ import {
   isTbankPaymentProvider,
 } from "@/lib/payments/config";
 import { resetPaymentForRetry } from "@/lib/payments/reset-payment";
+import {
+  BUNDLED_EQUIPMENT_MESSAGE,
+  isEquipmentOrderBundledWithTrainingPayment,
+} from "@/lib/payments/training-equipment-checkout";
 
 type PaymentRow = typeof payments.$inferSelect;
 
@@ -106,6 +110,68 @@ export async function getPaymentByRegistrationId(registrationId: string) {
     .where(eq(payments.registrationId, registrationId))
     .limit(1);
   return rows[0] ?? null;
+}
+
+type PaymentReader = {
+  select: typeof db.select;
+};
+
+/** Платёж исходной покупки: после переноса строка остаётся на старой записи. */
+export async function getTrainingPaymentForRegistration(
+  registrationId: string,
+  executor: PaymentReader = db,
+): Promise<PaymentRow | null> {
+  let currentId: string | null = registrationId;
+  for (let hop = 0; hop < 20 && currentId; hop += 1) {
+    const payRows = await executor
+      .select()
+      .from(payments)
+      .where(eq(payments.registrationId, currentId))
+      .limit(1);
+    const payment = payRows[0];
+    // На цели после переноса может остаться отменённый checkout — это не покупка.
+    if (payment && payment.status === "succeeded") return payment;
+    const regRows = await executor
+      .select({
+        transferredFromRegistrationId:
+          registrations.transferredFromRegistrationId,
+      })
+      .from(registrations)
+      .where(eq(registrations.id, currentId))
+      .limit(1);
+    currentId = regRows[0]?.transferredFromRegistrationId ?? null;
+  }
+  return null;
+}
+
+/** Актуальная оплаченная запись после одного или нескольких переносов. */
+export async function getCurrentPaidRegistrationIdForPayment(
+  registrationId: string,
+): Promise<string> {
+  let currentId = registrationId;
+  for (let hop = 0; hop < 20; hop += 1) {
+    const currentRows = await db
+      .select({
+        id: registrations.id,
+        status: registrations.status,
+        paymentState: registrations.paymentState,
+      })
+      .from(registrations)
+      .where(eq(registrations.id, currentId))
+      .limit(1);
+    const current = currentRows[0];
+    if (current?.status === "active" && current.paymentState === "paid") {
+      return current.id;
+    }
+    const nextRows = await db
+      .select({ id: registrations.id })
+      .from(registrations)
+      .where(eq(registrations.transferredFromRegistrationId, currentId))
+      .limit(1);
+    if (!nextRows[0]) return currentId;
+    currentId = nextRows[0].id;
+  }
+  return currentId;
 }
 
 export async function getPaymentByServiceOrderId(serviceOrderId: string) {
@@ -217,6 +283,15 @@ export async function ensurePaymentForServiceOrder(
   }
   if (order.status !== "pending" || isPendingStorageLapsed(order, now)) {
     return { ok: false as const, error: "Заказ недоступен для оплаты" };
+  }
+  if (
+    order.kind === "rental" &&
+    (await isEquipmentOrderBundledWithTrainingPayment(order.id))
+  ) {
+    return {
+      ok: false as const,
+      error: BUNDLED_EQUIPMENT_MESSAGE,
+    };
   }
   if (order.currency !== "RUB" && isTbankPaymentProvider()) {
     return {

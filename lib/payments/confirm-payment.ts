@@ -14,7 +14,11 @@ import {
   serviceOrders,
 } from "@/lib/db/schema";
 import { insertRegistrationEvents } from "@/lib/domain/registration/events";
-import { reverseOrphanServiceCapture } from "@/lib/payments/reverse-capture";
+import {
+  reverseOrphanServiceCapture,
+  reverseOrphanTrainingCapture,
+} from "@/lib/payments/reverse-capture";
+import { readTrainingEquipmentMeta } from "@/lib/payments/training-equipment-metadata";
 import { publishSessionRegistrationsChanged } from "@/lib/realtime/publish-session-registrations-changed";
 
 export type ConfirmPaymentResult =
@@ -25,6 +29,13 @@ class ServicePaymentRejected extends Error {
   constructor(message: string) {
     super(message);
     this.name = "ServicePaymentRejected";
+  }
+}
+
+class TrainingPaymentRejected extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "TrainingPaymentRejected";
   }
 }
 
@@ -76,6 +87,12 @@ export async function confirmPaymentSucceeded(params: {
   if (payment.status === "succeeded") {
     return { ok: true, alreadyProcessed: true, paymentId: payment.id };
   }
+  if (
+    payment.status === "cancelled" &&
+    typeof payment.metadata?.autoRefundReason === "string"
+  ) {
+    return { ok: true, alreadyProcessed: true, paymentId: payment.id };
+  }
   if (payment.status !== "pending" && payment.status !== "failed") {
     return { ok: false, error: `Payment status is ${payment.status}` };
   }
@@ -103,6 +120,22 @@ export async function confirmPaymentSucceeded(params: {
           rentalSessionId = locked.trainingSessionId;
         } else if (locked.status === "active") {
           rentalSessionId = locked.trainingSessionId;
+        }
+      }
+
+      if (payment.kind === "training" && payment.registrationId) {
+        const regRows = await tx
+          .select()
+          .from(registrations)
+          .where(eq(registrations.id, payment.registrationId))
+          .for("update");
+        const registration = regRows[0];
+        if (
+          !registration ||
+          registration.status !== "active" ||
+          registration.paymentState !== "due"
+        ) {
+          throw new TrainingPaymentRejected("Запись недоступна для оплаты");
         }
       }
 
@@ -143,21 +176,53 @@ export async function confirmPaymentSucceeded(params: {
             ),
           )
           .returning({ sessionId: registrations.trainingSessionId });
-        if (updated[0]) {
-          await insertRegistrationEvents(tx, [
-            {
-              registrationId: payment.registrationId,
-              sessionId: updated[0].sessionId,
-              kind: "payment_succeeded",
-              payload: {
-                paymentId: payment.id,
-                amountCents: payment.amountCents,
-                source: params.source ?? "webhook",
-                method: params.method ?? payment.method,
-              },
-              actorUserId: params.actorUserId ?? null,
+        if (!updated[0]) {
+          throw new TrainingPaymentRejected("Запись недоступна для оплаты");
+        }
+        await insertRegistrationEvents(tx, [
+          {
+            registrationId: payment.registrationId,
+            sessionId: updated[0].sessionId,
+            kind: "payment_succeeded",
+            payload: {
+              paymentId: payment.id,
+              amountCents: payment.amountCents,
+              source: params.source ?? "webhook",
+              method: params.method ?? payment.method,
             },
-          ]);
+            actorUserId: params.actorUserId ?? null,
+          },
+        ]);
+        const equipment = readTrainingEquipmentMeta(payment.metadata);
+        if (equipment.equipmentOrderId) {
+          const activated = await tx
+            .update(serviceOrders)
+            .set({ status: "active", updatedAt: now })
+            .where(
+              and(
+                eq(serviceOrders.id, equipment.equipmentOrderId),
+                eq(serviceOrders.status, "pending"),
+              ),
+            )
+            .returning({ trainingSessionId: serviceOrders.trainingSessionId });
+          const order = activated[0];
+          if (order) {
+            rentalSessionId = order.trainingSessionId;
+            await insertServiceOrderEvents(tx, [
+              {
+                orderId: equipment.equipmentOrderId,
+                kind: "payment_succeeded",
+                payload: {
+                  paymentId: payment.id,
+                  amountCents: equipment.equipmentCents,
+                  source: params.source ?? "webhook",
+                  method: params.method ?? payment.method,
+                  bundledWithTraining: true,
+                },
+                actorUserId: params.actorUserId ?? null,
+              },
+            ]);
+          }
         }
         return;
       }
@@ -214,6 +279,38 @@ export async function confirmPaymentSucceeded(params: {
       }
       return { ok: false, error: error.message };
     }
+    if (error instanceof TrainingPaymentRejected) {
+      const staffConfirm =
+        params.source === "admin_onsite" || params.source === "admin_mock";
+      if (!staffConfirm) {
+        if (params.externalId && !payment.externalId) {
+          await db
+            .update(payments)
+            .set({
+              externalId: params.externalId,
+              updatedAt: now,
+            })
+            .where(eq(payments.id, payment.id));
+        }
+        const reversed = await reverseOrphanTrainingCapture({
+          paymentId: payment.id,
+          reason: error.message,
+          now,
+          webhookDeliveryId: params.webhookDeliveryId,
+          provider: params.provider,
+          webhookPayload: params.webhookPayload,
+        });
+        if (reversed.ok) {
+          return {
+            ok: true,
+            alreadyProcessed: false,
+            paymentId: payment.id,
+          };
+        }
+        return { ok: false, error: reversed.error };
+      }
+      return { ok: false, error: error.message };
+    }
     throw error;
   }
 
@@ -226,6 +323,9 @@ export async function confirmPaymentSucceeded(params: {
     const sessionId = regRows[0]?.sessionId;
     if (sessionId) {
       await publishSessionRegistrationsChanged(sessionId);
+    }
+    if (rentalSessionId) {
+      await applyServiceOrderEffects({ sessionIds: [rentalSessionId] });
     }
     await recordPaymentSuccess(payment, {
       path: `/cabinet/pay/${payment.registrationId}`,

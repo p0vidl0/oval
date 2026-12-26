@@ -10,6 +10,7 @@ import {
 import {
   describeServiceOrder,
   type ServiceOrderView,
+  withoutServiceOrderActions,
 } from "@/lib/domain/service-order/describe";
 import {
   currentClubMonth,
@@ -19,6 +20,11 @@ import {
   storagePeriodOptions,
 } from "@/lib/domain/service-order/pricing";
 import { countHeldRentalSeats } from "@/lib/domain/service-order/rental-capacity";
+import {
+  listEquipmentOrderIdsLinkedToTrainingPayments,
+  loadRentalSeatHoldContext,
+  trainingPaymentMethodsForEquipmentOrders,
+} from "@/lib/payments/training-equipment-checkout";
 
 type ServiceOrderRow = typeof serviceOrders.$inferSelect;
 
@@ -187,6 +193,7 @@ export async function listUserRentalsBySession(
       ),
     db
       .select({
+        id: serviceOrders.id,
         trainingSessionId: serviceOrders.trainingSessionId,
         status: serviceOrders.status,
         createdAt: serviceOrders.createdAt,
@@ -210,20 +217,25 @@ export async function listUserRentalsBySession(
   }
   const openBySession = new Map<
     string,
-    { status: "pending" | "active"; createdAt: Date }[]
+    { id: string; status: "pending" | "active"; createdAt: Date }[]
   >();
   for (const order of openOrders) {
     if (!order.trainingSessionId) continue;
     if (order.status !== "pending" && order.status !== "active") continue;
     const list = openBySession.get(order.trainingSessionId) ?? [];
-    list.push({ status: order.status, createdAt: order.createdAt });
+    list.push({
+      id: order.id,
+      status: order.status,
+      createdAt: order.createdAt,
+    });
     openBySession.set(order.trainingSessionId, list);
   }
 
   for (const id of ids) {
+    const seatCtx = await loadRentalSeatHoldContext(id);
     map.set(id, {
       order: pickUserRental(userBySession.get(id) ?? []),
-      taken: countHeldRentalSeats(openBySession.get(id) ?? [], now),
+      taken: countHeldRentalSeats(openBySession.get(id) ?? [], now, seatCtx),
     });
   }
   return map;
@@ -307,28 +319,43 @@ export async function listUpcomingRentals(now = new Date()) {
       ),
     )
     .orderBy(asc(serviceOrders.createdAt));
+  const orderIds = orders.map((row) => row.order.id);
+  const [bundledIds, bundledMethods] = await Promise.all([
+    listEquipmentOrderIdsLinkedToTrainingPayments(orderIds),
+    trainingPaymentMethodsForEquipmentOrders(orderIds),
+  ]);
   return {
     tariff: tariffs.rental,
-    sessions: sessions.map((session) => {
-      const sessionOrders = orders.filter(
-        (row) => row.order.trainingSessionId === session.id,
-      );
-      return {
-        session,
-        taken: countHeldRentalSeats(
-          sessionOrders.map((row) => row.order),
-          now,
-        ),
-        orders: sessionOrders.map((row) => ({
-          ...row,
-          view: describeServiceOrder({
-            order: row.order,
-            session,
-            viewer: "staff",
+    sessions: await Promise.all(
+      sessions.map(async (session) => {
+        const sessionOrders = orders.filter(
+          (row) => row.order.trainingSessionId === session.id,
+        );
+        const seatCtx = await loadRentalSeatHoldContext(session.id);
+        return {
+          session,
+          taken: countHeldRentalSeats(
+            sessionOrders.map((row) => row.order),
             now,
+            seatCtx,
+          ),
+          orders: sessionOrders.map((row) => {
+            const view = describeServiceOrder({
+              order: row.order,
+              session,
+              viewer: "staff",
+              now,
+            });
+            const bundled = bundledIds.has(row.order.id);
+            return {
+              ...row,
+              paymentMethod:
+                row.paymentMethod ?? bundledMethods.get(row.order.id) ?? null,
+              view: bundled ? withoutServiceOrderActions(view) : view,
+            };
           }),
-        })),
-      };
-    }),
+        };
+      }),
+    ),
   };
 }

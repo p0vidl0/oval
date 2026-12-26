@@ -1,11 +1,12 @@
 import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { db } from "@/lib/db/client";
-import { payments } from "@/lib/db/schema";
+import { payments, registrations } from "@/lib/db/schema";
 import { paymentPurpose } from "@/lib/payments/purpose";
 import { setTbankFetchForTests } from "@/lib/payments/tbank/http";
 import { TBANK_INIT_BUSY_MESSAGE } from "@/lib/payments/tbank/init-lock";
 import { startTbankCheckout } from "@/lib/payments/tbank/start-checkout";
+import { transferRegistration } from "@/lib/training/session-service";
 import {
   seedPendingPayment,
   seedPublishedAnnouncement,
@@ -244,5 +245,121 @@ run("tbank start checkout", () => {
     expect(row[0]?.metadata?.tbankAttempt).toBe(2);
     expect(row[0]?.metadata?.tbankOrderId).toBe(`${paymentId}-2`);
     setTbankFetchForTests(null);
+  });
+
+  it("does not start Init for a cancelled payment", async () => {
+    const userId = await seedUser("tbank-init-cancelled");
+    const { sessionId } = await seedPublishedAnnouncement({
+      priceCents: 9000,
+      title: "Отменённый платёж",
+    });
+    const regId = await seedRegistration(userId, sessionId);
+    const paymentId = await seedPendingPayment(userId, regId, 9000, "tbank");
+    await db
+      .update(payments)
+      .set({ status: "cancelled", externalId: null })
+      .where(eq(payments.id, paymentId));
+
+    let initCalls = 0;
+    setTbankFetchForTests(async (url) => {
+      if (String(url).endsWith("/Init")) initCalls += 1;
+      return Response.json({ Success: false, ErrorCode: "99" });
+    });
+    const result = await startTbankCheckout({
+      paymentId,
+      purpose: trainingPurpose(regId, "Отменённый платёж"),
+      amountCents: 9000,
+      receiptContact: receipt,
+    });
+    setTbankFetchForTests(null);
+    expect(result.ok).toBe(false);
+    expect(initCalls).toBe(0);
+    const [row] = await db
+      .select()
+      .from(payments)
+      .where(eq(payments.id, paymentId));
+    expect(row?.status).toBe("cancelled");
+  });
+
+  it("does not reopen a payment cancelled by transfer during Init", async () => {
+    const userId = await seedUser("tbank-init-transfer");
+    const coach = await seedUser("tbank-init-transfer-coach");
+    const from = await seedPublishedAnnouncement({
+      priceCents: 9000,
+      title: "From init transfer",
+    });
+    const to = await seedPublishedAnnouncement({
+      priceCents: 9000,
+      title: "To init transfer",
+    });
+    const fromReg = await seedRegistration(userId, from.sessionId);
+    const fromPay = await seedPendingPayment(userId, fromReg, 9000, "tbank");
+    await db
+      .update(payments)
+      .set({
+        status: "succeeded",
+        externalId: "900555",
+        method: "online",
+      })
+      .where(eq(payments.id, fromPay));
+    await db
+      .update(registrations)
+      .set({ paymentState: "paid" })
+      .where(eq(registrations.id, fromReg));
+    const toReg = await seedRegistration(userId, to.sessionId);
+    const toPay = await seedPendingPayment(userId, toReg, 9000, "tbank");
+
+    let releaseInit: (() => void) | undefined;
+    const initGate = new Promise<void>((resolve) => {
+      releaseInit = resolve;
+    });
+    const cancelIds: string[] = [];
+    setTbankFetchForTests(async (url, init) => {
+      const path = String(url);
+      if (path.endsWith("/Init")) {
+        await initGate;
+        return Response.json({
+          Success: true,
+          ErrorCode: "0",
+          PaymentId: "900777",
+          PaymentURL: "https://pay.test/transfer-race",
+          Status: "NEW",
+        });
+      }
+      if (path.endsWith("/Cancel")) {
+        const body = JSON.parse(String(init?.body)) as { PaymentId?: string };
+        if (body.PaymentId) cancelIds.push(body.PaymentId);
+        return Response.json({
+          Success: true,
+          ErrorCode: "0",
+          Status: "CANCELED",
+        });
+      }
+      return Response.json({ Success: false, ErrorCode: "99" });
+    });
+
+    const started = startTbankCheckout({
+      paymentId: toPay,
+      purpose: trainingPurpose(toReg, "To init transfer"),
+      amountCents: 9000,
+      receiptContact: receipt,
+    });
+    await new Promise((r) => setTimeout(r, 50));
+    await transferRegistration({
+      registrationId: fromReg,
+      targetSessionId: to.sessionId,
+      actorUserId: coach,
+    });
+    releaseInit?.();
+    const result = await started;
+    setTbankFetchForTests(null);
+    expect(result.ok).toBe(false);
+    const [row] = await db
+      .select()
+      .from(payments)
+      .where(eq(payments.id, toPay));
+    expect(row?.status).toBe("cancelled");
+    expect(row?.externalId).toBeNull();
+    expect(cancelIds).toContain("900777");
   });
 });

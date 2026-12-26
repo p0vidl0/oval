@@ -15,10 +15,11 @@ describe("cabinetPaymentRow", () => {
       amountCents: 100_000,
       currency: "RUB",
       refundedAmountCents: 0,
+      metadata: { withEquipment: true },
     });
     expect(training).toMatchObject({
       leading: "27 ноя",
-      title: `Ночная · ${formatPriceRub(100_000)}`,
+      title: `Ночная · с инвентарём · ${formatPriceRub(100_000)}`,
       status: "оплачено",
       paid: true,
       variant: "default",

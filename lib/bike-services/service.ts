@@ -38,6 +38,12 @@ import { refundProviderPaymentIfNeeded } from "@/lib/payments/refund-with-provid
 import { buildServiceRefundReceipt } from "@/lib/payments/reverse-capture";
 import { buildTbankReceipt } from "@/lib/payments/tbank/receipt";
 import {
+  BUNDLED_EQUIPMENT_MESSAGE,
+  isEquipmentOrderLinkedToTrainingPayment,
+  isEquipmentOrderLinkedToTrainingPaymentTx,
+  loadRentalSeatHoldContextTx,
+} from "@/lib/payments/training-equipment-checkout";
+import {
   isRegistrationOpen,
   REGISTRATION_BLOCK_MESSAGES,
 } from "@/lib/training/registration-rules";
@@ -86,6 +92,7 @@ export async function createStorageOrder(params: {
         amountCents: plan.amountCents,
         currency: "RUB",
         source: "self",
+        createdAt: now,
       });
       await insertServiceOrderEvents(tx, [
         {
@@ -141,6 +148,7 @@ export async function createRentalOrder(params: {
         amountCents: gate.amountCents,
         currency: "RUB",
         source: "self",
+        createdAt: now,
       });
       await insertServiceOrderEvents(tx, [
         {
@@ -186,6 +194,9 @@ export async function cancelServiceOrder(params: {
         return { ok: false as const, error: PAID_CANCEL_MESSAGE };
       }
       return { ok: false as const, error: "Заказ уже закрыт" };
+    }
+    if (await isEquipmentOrderLinkedToTrainingPaymentTx(tx, order.id)) {
+      return { ok: false as const, error: BUNDLED_EQUIPMENT_MESSAGE };
     }
     await tx
       .update(serviceOrders)
@@ -254,6 +265,7 @@ export async function staffAcceptServicePayment(
           periodEndsAt: plan.endsAt,
           trainingSessionId: null,
           payload: { month: plan.month, startDay: params.startDay },
+          now,
         });
         return { ok: true as const, ...order };
       });
@@ -291,6 +303,7 @@ export async function staffAcceptServicePayment(
         periodEndsAt: null,
         trainingSessionId: params.sessionId,
         payload: { sessionId: params.sessionId },
+        now,
       });
       return { ok: true as const, ...order };
     });
@@ -326,6 +339,9 @@ export async function refundServiceOrder(
   const view = describeServiceOrder({ order, viewer: "staff", now });
   if (!view.actions.refund) {
     return { ok: false, error: "Возврат недоступен" };
+  }
+  if (await isEquipmentOrderLinkedToTrainingPayment(order.id)) {
+    return { ok: false, error: BUNDLED_EQUIPMENT_MESSAGE };
   }
   if (params.mode === "partial" && order.kind !== "storage") {
     return { ok: false, error: "Частичный возврат только для хранения" };
@@ -647,6 +663,7 @@ async function prepareRental(
   if (tariff.rentalCapacity !== null) {
     const open = await tx
       .select({
+        id: serviceOrders.id,
         status: serviceOrders.status,
         createdAt: serviceOrders.createdAt,
       })
@@ -658,7 +675,8 @@ async function prepareRental(
           inArray(serviceOrders.status, ["pending", "active"]),
         ),
       );
-    const taken = countHeldRentalSeats(open, params.now);
+    const seatCtx = await loadRentalSeatHoldContextTx(tx, params.sessionId);
+    const taken = countHeldRentalSeats(open, params.now, seatCtx);
     if (taken >= tariff.rentalCapacity) {
       return { ok: false, error: "Велосипедов клуба не осталось" };
     }
@@ -678,6 +696,7 @@ async function insertPendingStaffOrder(
     periodEndsAt: Date | null;
     trainingSessionId: string | null;
     payload: Record<string, unknown>;
+    now: Date;
   },
 ): Promise<{ orderId: string; amountCents: number }> {
   const orderId = crypto.randomUUID();
@@ -693,6 +712,7 @@ async function insertPendingStaffOrder(
     amountCents: params.amountCents,
     currency: "RUB",
     source: "staff",
+    createdAt: params.now,
   });
   await insertServiceOrderEvents(tx, [
     {
