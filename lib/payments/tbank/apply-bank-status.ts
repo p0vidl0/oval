@@ -25,13 +25,13 @@ export async function applyTbankStatusToPayment(
     bankReportedSuccess?: boolean;
     bankAmount?: number;
   },
-): Promise<void> {
+): Promise<{ ok: true } | { ok: false; error: string }> {
   if (status === "CONFIRMED" && opts?.bankReportedSuccess === false) {
     console.warn("[tbank] CONFIRMED with Success=false", paymentId);
-    return;
+    return { ok: true };
   }
   if (status === "CONFIRMED") {
-    await confirmPaymentSucceeded({
+    const confirmed = await confirmPaymentSucceeded({
       paymentId,
       provider: PROVIDER,
       externalId: opts?.providerPaymentId,
@@ -39,7 +39,10 @@ export async function applyTbankStatusToPayment(
       webhookPayload: opts?.webhookPayload,
       source: "webhook",
     });
-    return;
+    if (!confirmed.ok) {
+      return { ok: false, error: confirmed.error };
+    }
+    return { ok: true };
   }
   if (TBANK_TERMINAL_FAILURE.has(status)) {
     await markPaymentFailed({
@@ -48,11 +51,11 @@ export async function applyTbankStatusToPayment(
       bankStatus: status,
       clearProviderPayment: true,
     });
-    return;
+    return { ok: true };
   }
   if (status === "REVERSED" || status === "REFUNDED") {
     const pay = await loadPayment(paymentId);
-    if (!pay) return;
+    if (!pay) return { ok: true };
     if (pay.status === "succeeded") {
       if (pay.kind === "training" && pay.registrationId) {
         await refundRegistrationAfterProvider(
@@ -77,11 +80,11 @@ export async function applyTbankStatusToPayment(
         clearProviderPayment: true,
       });
     }
-    return;
+    return { ok: true };
   }
   if (status === "PARTIAL_REFUNDED") {
     const pay = await loadPayment(paymentId);
-    if (!pay) return;
+    if (!pay) return { ok: true };
     const bankAmount = opts?.bankAmount;
     if (
       pay.kind !== "training" &&
@@ -109,10 +112,10 @@ export async function applyTbankStatusToPayment(
         updatedAt: new Date(),
       })
       .where(eq(payments.id, pay.id));
-    return;
+    return { ok: true };
   }
   const pay = await loadPayment(paymentId);
-  if (!pay) return;
+  if (!pay) return { ok: true };
   await db
     .update(payments)
     .set({
@@ -120,6 +123,7 @@ export async function applyTbankStatusToPayment(
       updatedAt: new Date(),
     })
     .where(eq(payments.id, pay.id));
+  return { ok: true };
 }
 
 async function refundRegistrationAfterProvider(

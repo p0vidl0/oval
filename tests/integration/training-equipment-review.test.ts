@@ -843,4 +843,176 @@ run("training equipment review fixes", () => {
     expect(reg?.paymentState).toBe("paid");
     expect(reg?.status).toBe("active");
   });
+
+  it("retries the webhook when the cancelled-booking refund fails", async () => {
+    enableTbank();
+    const userId = await seedUser("review-refund-retry");
+    const { sessionId } = await seedPublishedAnnouncement({
+      priceCents: 40_000,
+    });
+    const regId = await seedRegistration(userId, sessionId);
+    const paymentId = await seedPendingPayment(userId, regId, 40_000, "tbank");
+    await db
+      .update(payments)
+      .set({ externalId: "887001", method: "online" })
+      .where(eq(payments.id, paymentId));
+    const cancelled = await cancelUserRegistration(
+      regId,
+      userId,
+      "participant",
+    );
+    expect(cancelled.ok).toBe(true);
+
+    let cancelCalls = 0;
+    setTbankFetchForTests(async () => {
+      cancelCalls += 1;
+      if (cancelCalls === 1) {
+        return Response.json({
+          Success: false,
+          ErrorCode: "99",
+          Message: "Отказ",
+        });
+      }
+      return Response.json({
+        Success: true,
+        ErrorCode: "0",
+        Status: "REFUNDED",
+      });
+    });
+
+    const body = tbankNotification({
+      paymentId: "887001",
+      orderId: `${paymentId}-1`,
+      status: "CONFIRMED",
+      amount: 40_000,
+    });
+    const first = await postTbank(body);
+    expect(first.status).toBe(500);
+    const [afterFail] = await db
+      .select()
+      .from(payments)
+      .where(eq(payments.id, paymentId));
+    expect(afterFail?.status).toBe("pending");
+    expect(afterFail?.refundedAmountCents).toBe(0);
+
+    const second = await postTbank(body);
+    expect(second.status).toBe(200);
+    expect(await second.text()).toBe("OK");
+    expect(cancelCalls).toBe(2);
+    const [afterOk] = await db
+      .select()
+      .from(payments)
+      .where(eq(payments.id, paymentId));
+    expect(afterOk?.status).toBe("cancelled");
+    expect(afterOk?.refundedAmountCents).toBe(40_000);
+    const [reg] = await db
+      .select()
+      .from(registrations)
+      .where(eq(registrations.id, regId));
+    expect(reg?.status).toBe("cancelled");
+    expect(reg?.paymentState).toBe("due");
+    void sessionId;
+  });
+
+  it("blocks transfer while an expired refund claim is still on the payment", async () => {
+    const userId = await seedUser("review-expired-claim");
+    const coach = await seedUser("review-expired-claim-coach");
+    const from = await seedPublishedAnnouncement({
+      priceCents: 40_000,
+      title: "From expired claim",
+    });
+    const to = await seedPublishedAnnouncement({
+      priceCents: 40_000,
+      title: "To expired claim",
+    });
+    const regId = await seedRegistration(userId, from.sessionId);
+    const paymentId = await seedPendingPayment(userId, regId, 40_000, "tbank");
+    await db
+      .update(payments)
+      .set({
+        status: "succeeded",
+        externalId: "887002",
+        method: "online",
+        metadata: {
+          refundClaimedAt: new Date(Date.now() - 6 * 60 * 1000).toISOString(),
+          refundClaimId: "expired-claim",
+        },
+      })
+      .where(eq(payments.id, paymentId));
+    await db
+      .update(registrations)
+      .set({ paymentState: "paid" })
+      .where(eq(registrations.id, regId));
+
+    await expect(
+      transferRegistration({
+        registrationId: regId,
+        targetSessionId: to.sessionId,
+        actorUserId: coach,
+      }),
+    ).rejects.toThrow(/возврат/);
+    const [reg] = await db
+      .select()
+      .from(registrations)
+      .where(eq(registrations.id, regId));
+    expect(reg?.status).toBe("active");
+    expect(reg?.paymentState).toBe("paid");
+    expect(reg?.trainingSessionId).toBe(from.sessionId);
+  });
+
+  it("does not record a refund when staff confirms a cancelled booking", async () => {
+    enableTbank();
+    const userId = await seedUser("review-staff-cancel");
+    const { sessionId } = await seedPublishedAnnouncement({
+      priceCents: 40_000,
+    });
+    const regId = await seedRegistration(userId, sessionId);
+    const paymentId = await seedPendingPayment(userId, regId, 40_000, "tbank");
+    await db
+      .update(payments)
+      .set({ externalId: "887003", method: "online" })
+      .where(eq(payments.id, paymentId));
+    const cancelled = await cancelUserRegistration(
+      regId,
+      userId,
+      "participant",
+    );
+    expect(cancelled.ok).toBe(true);
+
+    let cancelCalls = 0;
+    setTbankFetchForTests(async () => {
+      cancelCalls += 1;
+      return Response.json({
+        Success: true,
+        ErrorCode: "0",
+        Status: "REFUNDED",
+      });
+    });
+    const confirmed = await confirmPaymentSucceeded({
+      paymentId,
+      provider: "tbank",
+      externalId: "887003",
+      source: "admin_onsite",
+      method: "cash",
+    });
+    expect(confirmed.ok).toBe(false);
+    if (confirmed.ok) throw new Error("expected staff confirm error");
+    expect(confirmed.error).toMatch(/недоступна/);
+    expect(cancelCalls).toBe(0);
+    const [pay] = await db
+      .select()
+      .from(payments)
+      .where(eq(payments.id, paymentId));
+    expect(pay?.status).toBe("pending");
+    expect(pay?.refundedAmountCents).toBe(0);
+    const mockConfirmed = await confirmPaymentSucceeded({
+      paymentId,
+      provider: "tbank",
+      externalId: "887003",
+      source: "admin_mock",
+    });
+    expect(mockConfirmed.ok).toBe(false);
+    expect(cancelCalls).toBe(0);
+    void sessionId;
+  });
 });

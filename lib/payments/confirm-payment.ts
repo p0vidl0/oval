@@ -87,6 +87,12 @@ export async function confirmPaymentSucceeded(params: {
   if (payment.status === "succeeded") {
     return { ok: true, alreadyProcessed: true, paymentId: payment.id };
   }
+  if (
+    payment.status === "cancelled" &&
+    typeof payment.metadata?.autoRefundReason === "string"
+  ) {
+    return { ok: true, alreadyProcessed: true, paymentId: payment.id };
+  }
   if (payment.status !== "pending" && payment.status !== "failed") {
     return { ok: false, error: `Payment status is ${payment.status}` };
   }
@@ -274,22 +280,36 @@ export async function confirmPaymentSucceeded(params: {
       return { ok: false, error: error.message };
     }
     if (error instanceof TrainingPaymentRejected) {
-      const reversed = await reverseOrphanTrainingCapture({
-        paymentId: payment.id,
-        reason: error.message,
-        now,
-        webhookDeliveryId: params.webhookDeliveryId,
-        provider: params.provider,
-        webhookPayload: params.webhookPayload,
-      });
-      if (reversed.ok) {
-        return {
-          ok: true,
-          alreadyProcessed: false,
+      const staffConfirm =
+        params.source === "admin_onsite" || params.source === "admin_mock";
+      if (!staffConfirm) {
+        if (params.externalId && !payment.externalId) {
+          await db
+            .update(payments)
+            .set({
+              externalId: params.externalId,
+              updatedAt: now,
+            })
+            .where(eq(payments.id, payment.id));
+        }
+        const reversed = await reverseOrphanTrainingCapture({
           paymentId: payment.id,
-        };
+          reason: error.message,
+          now,
+          webhookDeliveryId: params.webhookDeliveryId,
+          provider: params.provider,
+          webhookPayload: params.webhookPayload,
+        });
+        if (reversed.ok) {
+          return {
+            ok: true,
+            alreadyProcessed: false,
+            paymentId: payment.id,
+          };
+        }
+        return { ok: false, error: reversed.error };
       }
-      return { ok: false, error: reversed.error };
+      return { ok: false, error: error.message };
     }
     throw error;
   }

@@ -22,7 +22,7 @@ import { getTrainingPaymentForRegistration } from "@/lib/payments/checkout";
 import {
   claimRefundForRegistration,
   clearRefundClaim,
-  isRefundClaimed,
+  hasRefundClaim,
   refundRegistrationInTx,
 } from "@/lib/payments/refund-registration-db";
 import { refundProviderPaymentIfNeeded } from "@/lib/payments/refund-with-provider";
@@ -455,7 +455,7 @@ async function transferRegistrationInTx(
       .from(payments)
       .where(eq(payments.id, sourcePayment.id))
       .for("update");
-    if (isRefundClaimed(lockedPay[0]?.metadata ?? sourcePayment.metadata)) {
+    if (hasRefundClaim(lockedPay[0]?.metadata ?? sourcePayment.metadata)) {
       fail("Сначала завершите возврат этой записи");
     }
   }

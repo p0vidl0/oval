@@ -16,6 +16,7 @@ import {
   cancelTbankPaymentCapture,
   type RefundCaptureOptions,
 } from "@/lib/payments/refund-with-provider";
+import { isTbankProviderPaymentId } from "@/lib/payments/tbank/payment-id";
 import { buildTbankReceipt } from "@/lib/payments/tbank/receipt";
 
 function receiptContact(metadata: Record<string, unknown> | null | undefined) {
@@ -197,6 +198,13 @@ export async function reverseOrphanTrainingCapture(params: {
   }
   if (payment.kind !== "training" || !payment.registrationId) {
     return { ok: false, error: "Not a training payment" };
+  }
+  if (
+    payment.provider === "tbank" &&
+    payment.method === "online" &&
+    !isTbankProviderPaymentId(payment.externalId)
+  ) {
+    return { ok: false, error: "Нет платежа банка для возврата" };
   }
 
   const receipt = await buildTrainingRefundReceipt(

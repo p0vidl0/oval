@@ -154,13 +154,17 @@ export async function handleTbankPaymentNotification(
     return okResponse();
   }
 
-  await applyTbankStatusToPayment(paymentId, status, {
+  const applied = await applyTbankStatusToPayment(paymentId, status, {
     webhookDeliveryId: deliveryId,
     webhookPayload: body,
     providerPaymentId,
     bankReportedSuccess,
     bankAmount: amount,
   });
+  if (!applied.ok) {
+    console.warn("[tbank webhook] confirm failed", paymentId, applied.error);
+    return new Response("Retry", { status: 500 });
+  }
 
   const confirmHandledElsewhere =
     status === "CONFIRMED" && bankReportedSuccess !== false;

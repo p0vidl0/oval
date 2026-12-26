@@ -14,12 +14,18 @@ function fail(message: string): never {
 
 const REFUND_CLAIM_TTL_MS = 5 * 60 * 1000;
 
+export function hasRefundClaim(
+  metadata: Record<string, unknown> | null | undefined,
+): boolean {
+  return typeof metadata?.refundClaimedAt === "string";
+}
+
 export function isRefundClaimed(
   metadata: Record<string, unknown> | null | undefined,
   now = new Date(),
 ): boolean {
-  if (typeof metadata?.refundClaimedAt !== "string") return false;
-  const claimedAt = Date.parse(metadata.refundClaimedAt);
+  if (!hasRefundClaim(metadata)) return false;
+  const claimedAt = Date.parse(String(metadata?.refundClaimedAt));
   if (Number.isNaN(claimedAt)) return true;
   return now.getTime() - claimedAt < REFUND_CLAIM_TTL_MS;
 }
