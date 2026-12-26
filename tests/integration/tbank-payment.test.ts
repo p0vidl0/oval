@@ -266,4 +266,57 @@ run("tbank payment webhook", () => {
     expect(reg[0]?.paymentState).toBe("paid");
     setTbankFetchForTests(null);
   });
+
+  it("reverses CONFIRMED when the amount no longer matches", async () => {
+    const userId = await seedUser("tbank-wh-mismatch");
+    const { sessionId } = await seedPublishedAnnouncement({ priceCents: 5000 });
+    const regId = await seedRegistration(userId, sessionId);
+    const paymentId = await seedPendingPayment(userId, regId, 11_000, "tbank");
+    await db
+      .update(payments)
+      .set({
+        amountCents: 11_000,
+        metadata: { staleTbankPaymentIds: ["12121212"] },
+      })
+      .where(eq(payments.id, paymentId));
+
+    const cancelIds: string[] = [];
+    setTbankFetchForTests(async (url, init) => {
+      if (String(url).endsWith("/Cancel")) {
+        const body = JSON.parse(String(init?.body)) as { PaymentId?: string };
+        if (body.PaymentId) cancelIds.push(body.PaymentId);
+        return Response.json({ Success: true, ErrorCode: "0" });
+      }
+      return Response.json({ Success: false, ErrorCode: "99" });
+    });
+
+    const body = tbankNotification({
+      paymentId: "12121212",
+      orderId: `${paymentId}-1`,
+      status: "CONFIRMED",
+      amount: 5000,
+    });
+    const res = await POST(
+      new Request("http://localhost/api/webhooks/payment/tbank", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+      { params: Promise.resolve({ provider: "tbank" }) },
+    );
+    setTbankFetchForTests(null);
+    expect(await res.text()).toBe("OK");
+    expect(cancelIds).toEqual(["12121212"]);
+    const reg = await db
+      .select()
+      .from(registrations)
+      .where(eq(registrations.id, regId));
+    expect(reg[0]?.paymentState).toBe("due");
+    const pay = await db
+      .select()
+      .from(payments)
+      .where(eq(payments.id, paymentId));
+    expect(pay[0]?.status).toBe("pending");
+    void sessionId;
+  });
 });

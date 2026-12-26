@@ -112,6 +112,66 @@ export async function getPaymentByRegistrationId(registrationId: string) {
   return rows[0] ?? null;
 }
 
+type PaymentReader = {
+  select: typeof db.select;
+};
+
+/** Платёж исходной покупки: после переноса строка остаётся на старой записи. */
+export async function getTrainingPaymentForRegistration(
+  registrationId: string,
+  executor: PaymentReader = db,
+): Promise<PaymentRow | null> {
+  let currentId: string | null = registrationId;
+  for (let hop = 0; hop < 20 && currentId; hop += 1) {
+    const payRows = await executor
+      .select()
+      .from(payments)
+      .where(eq(payments.registrationId, currentId))
+      .limit(1);
+    if (payRows[0]) return payRows[0];
+    const regRows = await executor
+      .select({
+        transferredFromRegistrationId:
+          registrations.transferredFromRegistrationId,
+      })
+      .from(registrations)
+      .where(eq(registrations.id, currentId))
+      .limit(1);
+    currentId = regRows[0]?.transferredFromRegistrationId ?? null;
+  }
+  return null;
+}
+
+/** Актуальная оплаченная запись после одного или нескольких переносов. */
+export async function getCurrentPaidRegistrationIdForPayment(
+  registrationId: string,
+): Promise<string> {
+  let currentId = registrationId;
+  for (let hop = 0; hop < 20; hop += 1) {
+    const currentRows = await db
+      .select({
+        id: registrations.id,
+        status: registrations.status,
+        paymentState: registrations.paymentState,
+      })
+      .from(registrations)
+      .where(eq(registrations.id, currentId))
+      .limit(1);
+    const current = currentRows[0];
+    if (current?.status === "active" && current.paymentState === "paid") {
+      return current.id;
+    }
+    const nextRows = await db
+      .select({ id: registrations.id })
+      .from(registrations)
+      .where(eq(registrations.transferredFromRegistrationId, currentId))
+      .limit(1);
+    if (!nextRows[0]) return currentId;
+    currentId = nextRows[0].id;
+  }
+  return currentId;
+}
+
 export async function getPaymentByServiceOrderId(serviceOrderId: string) {
   const rows = await db
     .select()

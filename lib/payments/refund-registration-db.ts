@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import type { db } from "@/lib/db/client";
 import { payments, registrations } from "@/lib/db/schema";
 import { insertRegistrationEvents } from "@/lib/domain/registration/events";
+import { getTrainingPaymentForRegistration } from "@/lib/payments/checkout";
 import { refundBundledEquipmentForTrainingPayment } from "@/lib/payments/training-equipment-checkout";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -39,11 +40,7 @@ export async function refundRegistrationInTx(
     })
     .where(eq(registrations.id, registrationId));
 
-  const payRows = await tx
-    .select()
-    .from(payments)
-    .where(eq(payments.registrationId, registrationId));
-  const pay = payRows[0];
+  const pay = await getTrainingPaymentForRegistration(registrationId, tx);
   if (pay) {
     await tx
       .update(payments)

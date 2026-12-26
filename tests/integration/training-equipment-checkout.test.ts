@@ -8,7 +8,7 @@ import {
 import { updateServiceTariff } from "@/lib/bike-services/tariffs";
 import { readBikeRentalPriceCents } from "@/lib/config/bike-services";
 import { db } from "@/lib/db/client";
-import { payments, serviceOrders } from "@/lib/db/schema";
+import { payments, registrations, serviceOrders } from "@/lib/db/schema";
 import {
   ensurePaymentForRegistration,
   ensurePaymentForServiceOrder,
@@ -238,7 +238,14 @@ run("training checkout with equipment", () => {
     if (!applied.ok) throw new Error(applied.error);
 
     let initCalls = 0;
-    setTbankFetchForTests(async (_url, init) => {
+    setTbankFetchForTests(async (url, init) => {
+      if (String(url).endsWith("/Cancel")) {
+        return Response.json({
+          Success: true,
+          ErrorCode: "0",
+          Status: "CANCELED",
+        });
+      }
       initCalls += 1;
       const body = JSON.parse(String(init?.body)) as { OrderId?: string };
       return Response.json({
@@ -748,5 +755,171 @@ run("training checkout with equipment", () => {
     );
     const receipt = initBody.Receipt as { Items?: { Name?: string }[] };
     expect(receipt?.Items?.[0]?.Name).toMatch(/^\d{2}\.\d{2} Ночная/);
+  });
+
+  it("rejects Init when the checkout amount already changed", async () => {
+    process.env.TBANK_TERMINAL_KEY = "TestTerminal";
+    process.env.TBANK_PASSWORD = "test-password";
+    process.env.PAYMENT_PROVIDER = "tbank";
+    process.env.BETTER_AUTH_URL = "https://velodrom55.ru";
+    const userId = await seedUser("equipment-stale-amount");
+    const { sessionId } = await seedPublishedAnnouncement({
+      priceCents: 50_000,
+    });
+    const regId = await seedRegistration(userId, sessionId);
+    const paymentId = await seedPendingPayment(userId, regId, 50_000, "tbank");
+    const ordinary = await applyTrainingCheckoutChoice({
+      registrationId: regId,
+      userId,
+      withEquipment: false,
+    });
+    if (!ordinary.ok) throw new Error(ordinary.error);
+    const bundled = await applyTrainingCheckoutChoice({
+      registrationId: regId,
+      userId,
+      withEquipment: true,
+    });
+    if (!bundled.ok) throw new Error(bundled.error);
+
+    setTbankFetchForTests(async () =>
+      Response.json({
+        Success: true,
+        ErrorCode: "0",
+        PaymentId: "993001",
+        PaymentURL: "https://pay.test/stale",
+        Status: "NEW",
+      }),
+    );
+    const started = await startTbankCheckout({
+      paymentId,
+      purpose: ordinary.purpose,
+      amountCents: ordinary.amountCents,
+      receiptContact: { email: "pay@test.example" },
+      checkoutSignature: ordinary.checkoutSignature,
+    });
+    setTbankFetchForTests(null);
+    expect(started).toMatchObject({ ok: false });
+    void sessionId;
+  });
+
+  it("refunds bundled equipment after a transfer", async () => {
+    const userId = await seedUser("equipment-transfer-refund");
+    const coach = await seedUser("equipment-transfer-refund-coach");
+    const from = await seedPublishedAnnouncement({
+      priceCents: 40_000,
+      title: "From refund",
+    });
+    const to = await seedPublishedAnnouncement({
+      priceCents: 40_000,
+      title: "To refund",
+    });
+    const regId = await seedRegistration(userId, from.sessionId);
+    await ensurePaymentForRegistration(regId, userId);
+    expect(
+      (
+        await applyTrainingCheckoutChoice({
+          registrationId: regId,
+          userId,
+          withEquipment: true,
+        })
+      ).ok,
+    ).toBe(true);
+    const [pay] = await db
+      .select()
+      .from(payments)
+      .where(eq(payments.registrationId, regId));
+    await confirmPaymentSucceeded({
+      paymentId: pay!.id,
+      provider: pay!.provider,
+      webhookDeliveryId: `trr-${Date.now()}`,
+      source: "admin_mock",
+    });
+    await transferRegistration({
+      registrationId: regId,
+      targetSessionId: to.sessionId,
+      actorUserId: coach,
+    });
+    const [dest] = await db
+      .select()
+      .from(registrations)
+      .where(
+        and(
+          eq(registrations.userId, userId),
+          eq(registrations.trainingSessionId, to.sessionId),
+        ),
+      );
+    await refundRegistration({
+      registrationId: dest!.id,
+      actorUserId: coach,
+    });
+    const [order] = await db
+      .select()
+      .from(serviceOrders)
+      .where(eq(serviceOrders.userId, userId));
+    expect(order?.status).toBe("refunded");
+    const [paid] = await db
+      .select()
+      .from(payments)
+      .where(eq(payments.id, pay!.id));
+    expect(paid?.status).toBe("cancelled");
+  });
+
+  it("transfers equipment when the target already has a pending bundle", async () => {
+    await enableRentalTariff(2);
+    const userId = await seedUser("equipment-transfer-pending");
+    const coach = await seedUser("equipment-transfer-pending-coach");
+    const from = await seedPublishedAnnouncement({
+      priceCents: 40_000,
+      title: "From pending",
+    });
+    const to = await seedPublishedAnnouncement({
+      priceCents: 40_000,
+      title: "To pending",
+    });
+    const fromReg = await seedRegistration(userId, from.sessionId);
+    await ensurePaymentForRegistration(fromReg, userId);
+    expect(
+      (
+        await applyTrainingCheckoutChoice({
+          registrationId: fromReg,
+          userId,
+          withEquipment: true,
+        })
+      ).ok,
+    ).toBe(true);
+    const [fromPay] = await db
+      .select()
+      .from(payments)
+      .where(eq(payments.registrationId, fromReg));
+    await confirmPaymentSucceeded({
+      paymentId: fromPay!.id,
+      provider: fromPay!.provider,
+      webhookDeliveryId: `trp-${Date.now()}`,
+      source: "admin_mock",
+    });
+    const toReg = await seedRegistration(userId, to.sessionId);
+    await ensurePaymentForRegistration(toReg, userId);
+    expect(
+      (
+        await applyTrainingCheckoutChoice({
+          registrationId: toReg,
+          userId,
+          withEquipment: true,
+        })
+      ).ok,
+    ).toBe(true);
+    await transferRegistration({
+      registrationId: fromReg,
+      targetSessionId: to.sessionId,
+      actorUserId: coach,
+    });
+    const orders = await db
+      .select()
+      .from(serviceOrders)
+      .where(eq(serviceOrders.userId, userId));
+    const active = orders.filter((row) => row.status === "active");
+    expect(active).toHaveLength(1);
+    expect(active[0]?.trainingSessionId).toBe(to.sessionId);
+    expect(orders.some((row) => row.status === "cancelled")).toBe(true);
   });
 });

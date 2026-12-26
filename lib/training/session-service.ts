@@ -8,6 +8,7 @@ import { closeRentalsForSession } from "@/lib/bike-services/service";
 import { db } from "@/lib/db/client";
 import {
   feedPosts,
+  payments,
   registrations,
   trainingSessionEvents,
   trainingSessions,
@@ -15,10 +16,14 @@ import {
 import { insertRegistrationEvents } from "@/lib/domain/registration/events";
 import { livePostCondition } from "@/lib/feed/publication";
 import { allocatePostSlug, instantForNewPostSlug } from "@/lib/feed/slug";
-import { getPaymentByRegistrationId } from "@/lib/payments/checkout";
+import { getTrainingPaymentForRegistration } from "@/lib/payments/checkout";
 import { refundRegistrationInTx } from "@/lib/payments/refund-registration-db";
 import { refundProviderPaymentIfNeeded } from "@/lib/payments/refund-with-provider";
 import { buildTrainingRefundReceipt } from "@/lib/payments/reverse-capture";
+import {
+  closeStaleTbankCheckouts,
+  rememberStaleTbankPaymentId,
+} from "@/lib/payments/tbank/stale-checkout";
 import { transferActiveEquipmentOrder } from "@/lib/payments/training-equipment-checkout";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -516,14 +521,60 @@ async function transferRegistrationInTx(
   });
   if (!equipment.ok) fail(equipment.error);
 
-  return { fromSessionId: from.trainingSessionId };
+  await closeDestinationPendingPayment(tx, {
+    targetRegistrationId,
+    now,
+  });
+
+  return {
+    fromSessionId: from.trainingSessionId,
+    destPaymentId: await destinationPaymentId(tx, targetRegistrationId),
+  };
+}
+
+async function destinationPaymentId(tx: Tx, registrationId: string) {
+  const rows = await tx
+    .select({ id: payments.id })
+    .from(payments)
+    .where(eq(payments.registrationId, registrationId))
+    .limit(1);
+  return rows[0]?.id ?? null;
+}
+
+async function closeDestinationPendingPayment(
+  tx: Tx,
+  params: {
+    targetRegistrationId: string;
+    now: Date;
+  },
+) {
+  const payRows = await tx
+    .select()
+    .from(payments)
+    .where(eq(payments.registrationId, params.targetRegistrationId))
+    .for("update");
+  const payment = payRows[0];
+  if (!payment || payment.status === "succeeded") return;
+  const metadata = rememberStaleTbankPaymentId(
+    { ...(payment.metadata ?? {}) },
+    payment.externalId,
+  );
+  await tx
+    .update(payments)
+    .set({
+      status: "cancelled",
+      metadata,
+      externalId: null,
+      updatedAt: params.now,
+    })
+    .where(eq(payments.id, payment.id));
 }
 
 export async function refundRegistration(params: {
   registrationId: string;
   actorUserId: string | null;
 }): Promise<{ sessionId: string }> {
-  const pay = await getPaymentByRegistrationId(params.registrationId);
+  const pay = await getTrainingPaymentForRegistration(params.registrationId);
   if (pay) {
     const receipt = await buildTrainingRefundReceipt(pay.id, pay.amountCents);
     const bank = await refundProviderPaymentIfNeeded(
@@ -547,7 +598,7 @@ export async function transferRegistration(params: {
   targetSessionId: string;
   actorUserId: string | null;
 }): Promise<{ fromSessionId: string }> {
-  return db.transaction((tx) =>
+  const result = await db.transaction((tx) =>
     transferRegistrationInTx(
       tx,
       params.registrationId,
@@ -555,6 +606,10 @@ export async function transferRegistration(params: {
       params.actorUserId,
     ),
   );
+  if (result.destPaymentId) {
+    await closeStaleTbankCheckouts(result.destPaymentId);
+  }
+  return { fromSessionId: result.fromSessionId };
 }
 
 async function paidRegistrationIds(tx: Tx, sessionId: string) {
@@ -596,16 +651,22 @@ export async function transferAllPaid(params: {
   targetSessionId: string;
   actorUserId: string | null;
 }): Promise<{ count: number }> {
-  return db.transaction(async (tx) => {
+  const destPaymentIds: string[] = [];
+  const result = await db.transaction(async (tx) => {
     const ids = await paidRegistrationIds(tx, params.sessionId);
     for (const id of ids) {
-      await transferRegistrationInTx(
+      const moved = await transferRegistrationInTx(
         tx,
         id,
         params.targetSessionId,
         params.actorUserId,
       );
+      if (moved.destPaymentId) destPaymentIds.push(moved.destPaymentId);
     }
     return { count: ids.length };
   });
+  for (const paymentId of destPaymentIds) {
+    await closeStaleTbankCheckouts(paymentId);
+  }
+  return result;
 }

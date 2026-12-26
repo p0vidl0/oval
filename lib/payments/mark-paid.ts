@@ -16,6 +16,7 @@ import {
 } from "@/lib/payments/config";
 import { confirmPaymentSucceeded } from "@/lib/payments/confirm-payment";
 import { resetPaymentForRetry } from "@/lib/payments/reset-payment";
+import { closeStaleTbankCheckouts } from "@/lib/payments/tbank/stale-checkout";
 import {
   applyTrainingCheckoutChoice,
   BUNDLED_EQUIPMENT_MESSAGE,
@@ -102,6 +103,7 @@ export async function markRegistrationPaid(params: {
     if (!stripped.ok) {
       return { ok: false as const, error: stripped.error };
     }
+    await closeStaleTbankCheckouts(stripped.paymentId);
     payment = await getPaymentByRegistrationId(registration.id);
     if (!payment) {
       return { ok: false as const, error: "Не удалось создать платёж" };

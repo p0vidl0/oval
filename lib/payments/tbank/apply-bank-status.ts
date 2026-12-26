@@ -3,6 +3,7 @@ import { applyServiceOrderEffects } from "@/lib/app/effects";
 import { applyBankServiceRefund } from "@/lib/bike-services/service";
 import { db } from "@/lib/db/client";
 import { payments } from "@/lib/db/schema";
+import { getCurrentPaidRegistrationIdForPayment } from "@/lib/payments/checkout";
 import { confirmPaymentSucceeded } from "@/lib/payments/confirm-payment";
 import { markPaymentFailed } from "@/lib/payments/mark-failed";
 import { refundRegistrationInTx } from "@/lib/payments/refund-registration-db";
@@ -54,7 +55,9 @@ export async function applyTbankStatusToPayment(
     if (!pay) return;
     if (pay.status === "succeeded") {
       if (pay.kind === "training" && pay.registrationId) {
-        await refundRegistrationAfterProvider(pay.registrationId);
+        await refundRegistrationAfterProvider(
+          await getCurrentPaidRegistrationIdForPayment(pay.registrationId),
+        );
       } else if (pay.serviceOrderId && pay.refundedAmountCents === 0) {
         const applied = await applyBankServiceRefund(pay.serviceOrderId);
         if (applied) {

@@ -10,10 +10,15 @@ const DEFAULTS: ResolvedUserSettings = {
   bikeRentalOfferEnabled: true,
 };
 
-export async function getUserSettings(
+type SettingsReader = {
+  select: typeof db.select;
+};
+
+async function readUserSettings(
+  executor: SettingsReader,
   userId: string,
 ): Promise<ResolvedUserSettings> {
-  const rows = await db
+  const rows = await executor
     .select({ bikeRentalOfferEnabled: userSettings.bikeRentalOfferEnabled })
     .from(userSettings)
     .where(eq(userSettings.userId, userId))
@@ -25,10 +30,31 @@ export async function getUserSettings(
   };
 }
 
+export async function getUserSettings(
+  userId: string,
+): Promise<ResolvedUserSettings> {
+  return readUserSettings(db, userId);
+}
+
+export async function getUserSettingsTx(
+  tx: SettingsReader,
+  userId: string,
+): Promise<ResolvedUserSettings> {
+  return readUserSettings(tx, userId);
+}
+
 export async function isBikeRentalOfferEnabled(
   userId: string,
 ): Promise<boolean> {
   const settings = await getUserSettings(userId);
+  return settings.bikeRentalOfferEnabled;
+}
+
+export async function isBikeRentalOfferEnabledTx(
+  tx: SettingsReader,
+  userId: string,
+): Promise<boolean> {
+  const settings = await getUserSettingsTx(tx, userId);
   return settings.bikeRentalOfferEnabled;
 }
 

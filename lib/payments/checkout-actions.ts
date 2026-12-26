@@ -11,6 +11,7 @@ import {
 } from "@/lib/payments/checkout";
 import { isTbankPaymentProvider } from "@/lib/payments/config";
 import { paymentPurpose, paymentPurposeForOrder } from "@/lib/payments/purpose";
+import { closeStaleTbankCheckouts } from "@/lib/payments/tbank/stale-checkout";
 import { startTbankCheckout } from "@/lib/payments/tbank/start-checkout";
 import { applyTrainingCheckoutChoice } from "@/lib/payments/training-equipment-checkout";
 
@@ -58,35 +59,6 @@ export async function beginOnlinePaymentAction(formData: FormData): Promise<{
     };
   }
 
-  let purpose =
-    "order" in checkout
-      ? paymentPurposeForOrder({
-          order: checkout.order,
-          session: checkout.session,
-        })
-      : paymentPurpose({
-          kind: "training",
-          registrationId,
-          session: checkout.session,
-          withEquipment: false,
-        });
-  let amountCents = checkout.payment.amountCents;
-  let checkoutSignature: string | undefined;
-
-  if (!serviceOrderId) {
-    const applied = await applyTrainingCheckoutChoice({
-      registrationId,
-      userId: session.user.id,
-      withEquipment,
-    });
-    if (!applied.ok) {
-      return { ok: false, error: applied.error };
-    }
-    purpose = applied.purpose;
-    amountCents = applied.amountCents;
-    checkoutSignature = applied.checkoutSignature;
-  }
-
   if (!isTbankPaymentProvider()) {
     return { ok: false, error: "Онлайн-оплата не настроена" };
   }
@@ -118,6 +90,36 @@ export async function beginOnlinePaymentAction(formData: FormData): Promise<{
       ok: false,
       error: "Укажите email или телефон для чека",
     };
+  }
+
+  let purpose =
+    "order" in checkout
+      ? paymentPurposeForOrder({
+          order: checkout.order,
+          session: checkout.session,
+        })
+      : paymentPurpose({
+          kind: "training",
+          registrationId,
+          session: checkout.session,
+          withEquipment: false,
+        });
+  let amountCents = checkout.payment.amountCents;
+  let checkoutSignature: string | undefined;
+
+  if (!serviceOrderId) {
+    const applied = await applyTrainingCheckoutChoice({
+      registrationId,
+      userId: session.user.id,
+      withEquipment,
+    });
+    if (!applied.ok) {
+      return { ok: false, error: applied.error };
+    }
+    purpose = applied.purpose;
+    amountCents = applied.amountCents;
+    checkoutSignature = applied.checkoutSignature;
+    await closeStaleTbankCheckouts(applied.paymentId);
   }
 
   const started = await startTbankCheckout({

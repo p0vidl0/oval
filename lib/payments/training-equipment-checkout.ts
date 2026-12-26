@@ -18,12 +18,20 @@ import {
 } from "@/lib/domain/service-order/rental-capacity";
 import { paymentPurpose } from "@/lib/payments/purpose";
 import {
+  isTbankInitInFlight,
+  TBANK_INIT_BUSY_MESSAGE,
+} from "@/lib/payments/tbank/init-lock";
+import { rememberStaleTbankPaymentId } from "@/lib/payments/tbank/stale-checkout";
+import {
   clearTbankReuseFields,
   mergeTrainingEquipmentMeta,
   readTrainingEquipmentMeta,
   trainingCheckoutSignature,
 } from "@/lib/payments/training-equipment-metadata";
-import { isBikeRentalOfferEnabled } from "@/lib/user-settings/queries";
+import {
+  isBikeRentalOfferEnabled,
+  isBikeRentalOfferEnabledTx,
+} from "@/lib/user-settings/queries";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -111,7 +119,14 @@ export const BUNDLED_EQUIPMENT_MESSAGE =
 export async function findTrainingPaymentForEquipmentOrder(
   orderId: string,
 ): Promise<typeof payments.$inferSelect | null> {
-  const rows = await db
+  return findTrainingPaymentForEquipmentOrderTx(db, orderId);
+}
+
+export async function findTrainingPaymentForEquipmentOrderTx(
+  executor: { select: typeof db.select },
+  orderId: string,
+): Promise<typeof payments.$inferSelect | null> {
+  const rows = await executor
     .select()
     .from(payments)
     .where(
@@ -138,6 +153,13 @@ export async function isEquipmentOrderLinkedToTrainingPayment(
   orderId: string,
 ): Promise<boolean> {
   return (await findTrainingPaymentForEquipmentOrder(orderId)) != null;
+}
+
+export async function isEquipmentOrderLinkedToTrainingPaymentTx(
+  tx: { select: typeof db.select },
+  orderId: string,
+): Promise<boolean> {
+  return (await findTrainingPaymentForEquipmentOrderTx(tx, orderId)) != null;
 }
 
 export async function listEquipmentOrderIdsLinkedToTrainingPayments(
@@ -233,6 +255,9 @@ export async function applyTrainingCheckoutChoice(params: {
     if (!payment || payment.status === "succeeded") {
       return { ok: false as const, error: "Платёж недоступен" };
     }
+    if (isTbankInitInFlight(payment.metadata)) {
+      return { ok: false as const, error: TBANK_INIT_BUSY_MESSAGE };
+    }
 
     const prev = readTrainingEquipmentMeta(payment.metadata);
     const trainingCents = row.session.priceCents;
@@ -263,16 +288,20 @@ export async function applyTrainingCheckoutChoice(params: {
         payment.amountCents !== amountCents ||
         prev.withEquipment ||
         prev.tbankCheckoutSignature !== checkoutSignature;
-      const metadata = mergeTrainingEquipmentMeta(
-        invalidateTbankReuse
-          ? clearTbankReuseFields(payment.metadata ?? {})
-          : (payment.metadata ?? {}),
-        {
-          withEquipment: false,
-          equipmentCents: 0,
-          equipmentOrderId: null,
-          tbankCheckoutSignature: checkoutSignature,
-        },
+      const metadata = rememberStaleIfInvalidated(
+        mergeTrainingEquipmentMeta(
+          invalidateTbankReuse
+            ? clearTbankReuseFields(payment.metadata ?? {})
+            : (payment.metadata ?? {}),
+          {
+            withEquipment: false,
+            equipmentCents: 0,
+            equipmentOrderId: null,
+            tbankCheckoutSignature: checkoutSignature,
+          },
+        ),
+        invalidateTbankReuse,
+        payment.externalId,
       );
       await tx
         .update(payments)
@@ -294,7 +323,7 @@ export async function applyTrainingCheckoutChoice(params: {
       };
     }
 
-    const offerOn = await isBikeRentalOfferEnabled(params.userId);
+    const offerOn = await isBikeRentalOfferEnabledTx(tx, params.userId);
     if (!offerOn) {
       return {
         ok: false as const,
@@ -444,16 +473,20 @@ export async function applyTrainingCheckoutChoice(params: {
       !prev.withEquipment ||
       prev.equipmentOrderId !== equipmentOrderId ||
       prev.tbankCheckoutSignature !== checkoutSignature;
-    const metadata = mergeTrainingEquipmentMeta(
-      invalidateTbankReuse
-        ? clearTbankReuseFields(payment.metadata ?? {})
-        : (payment.metadata ?? {}),
-      {
-        withEquipment: true,
-        equipmentCents,
-        equipmentOrderId,
-        tbankCheckoutSignature: checkoutSignature,
-      },
+    const metadata = rememberStaleIfInvalidated(
+      mergeTrainingEquipmentMeta(
+        invalidateTbankReuse
+          ? clearTbankReuseFields(payment.metadata ?? {})
+          : (payment.metadata ?? {}),
+        {
+          withEquipment: true,
+          equipmentCents,
+          equipmentOrderId,
+          tbankCheckoutSignature: checkoutSignature,
+        },
+      ),
+      invalidateTbankReuse,
+      payment.externalId,
     );
     await tx
       .update(payments)
@@ -475,6 +508,15 @@ export async function applyTrainingCheckoutChoice(params: {
       invalidateTbankReuse,
     };
   });
+}
+
+function rememberStaleIfInvalidated(
+  metadata: Record<string, unknown>,
+  invalidate: boolean,
+  externalId: string | null,
+): Record<string, unknown> {
+  if (!invalidate) return metadata;
+  return rememberStaleTbankPaymentId(metadata, externalId);
 }
 
 async function releaseBundledEquipmentOrder(
@@ -616,6 +658,51 @@ export async function transferActiveEquipmentOrder(
     .for("update");
   const order = rows[0];
   if (!order) return { ok: true };
+
+  const destRows = await tx
+    .select()
+    .from(serviceOrders)
+    .where(
+      and(
+        eq(serviceOrders.userId, params.userId),
+        eq(serviceOrders.trainingSessionId, params.targetSessionId),
+        eq(serviceOrders.kind, "rental"),
+        inArray(serviceOrders.status, ["pending", "active"]),
+      ),
+    )
+    .for("update");
+  const dest = destRows[0];
+  if (dest?.status === "active") {
+    return {
+      ok: false,
+      error: "На целевой тренировке инвентарь уже оформлен",
+    };
+  }
+  if (dest?.status === "pending") {
+    await tx
+      .update(serviceOrders)
+      .set({
+        status: "cancelled",
+        cancelledBy: "admin",
+        updatedAt: params.now,
+      })
+      .where(eq(serviceOrders.id, dest.id));
+    await insertServiceOrderEvents(tx, [
+      {
+        orderId: dest.id,
+        kind: "cancelled",
+        actorUserId: null,
+        payload: { cancelledBy: "admin", reason: "transfer_target" },
+      },
+    ]);
+    await clearDestinationCheckoutEquipment(tx, {
+      userId: params.userId,
+      sessionId: params.targetSessionId,
+      equipmentOrderId: dest.id,
+      now: params.now,
+    });
+  }
+
   const gate = await assertEquipmentSeatAvailable(tx, {
     sessionId: params.targetSessionId,
     now: params.now,
@@ -630,6 +717,79 @@ export async function transferActiveEquipmentOrder(
     })
     .where(eq(serviceOrders.id, order.id));
   return { ok: true };
+}
+
+async function clearDestinationCheckoutEquipment(
+  tx: Tx,
+  params: {
+    userId: string;
+    sessionId: string;
+    equipmentOrderId: string;
+    now: Date;
+  },
+) {
+  const destRegs = await tx
+    .select({ id: registrations.id })
+    .from(registrations)
+    .where(
+      and(
+        eq(registrations.userId, params.userId),
+        eq(registrations.trainingSessionId, params.sessionId),
+        eq(registrations.status, "active"),
+      ),
+    )
+    .limit(1);
+  const destReg = destRegs[0];
+  if (!destReg) return;
+  const payRows = await tx
+    .select()
+    .from(payments)
+    .where(eq(payments.registrationId, destReg.id))
+    .for("update");
+  const payment = payRows[0];
+  if (!payment || payment.status === "succeeded") return;
+  const meta = readTrainingEquipmentMeta(payment.metadata);
+  if (meta.equipmentOrderId !== params.equipmentOrderId) return;
+  const sessionRows = await tx
+    .select({
+      id: trainingSessions.id,
+      title: trainingSessions.title,
+      startsAt: trainingSessions.startsAt,
+      priceCents: trainingSessions.priceCents,
+    })
+    .from(trainingSessions)
+    .where(eq(trainingSessions.id, params.sessionId))
+    .limit(1);
+  const session = sessionRows[0];
+  if (!session) return;
+  const purpose = paymentPurpose({
+    kind: "training",
+    registrationId: destReg.id,
+    session,
+    withEquipment: false,
+  });
+  const checkoutSignature = trainingCheckoutSignature({
+    amountCents: session.priceCents,
+    purpose,
+  });
+  const metadata = rememberStaleTbankPaymentId(
+    mergeTrainingEquipmentMeta(clearTbankReuseFields(payment.metadata ?? {}), {
+      withEquipment: false,
+      equipmentCents: 0,
+      equipmentOrderId: null,
+      tbankCheckoutSignature: checkoutSignature,
+    }),
+    payment.externalId,
+  );
+  await tx
+    .update(payments)
+    .set({
+      amountCents: session.priceCents,
+      metadata,
+      externalId: null,
+      updatedAt: params.now,
+    })
+    .where(eq(payments.id, payment.id));
 }
 
 export async function refundBundledEquipmentForTrainingPayment(

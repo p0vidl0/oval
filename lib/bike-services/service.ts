@@ -40,6 +40,7 @@ import { buildTbankReceipt } from "@/lib/payments/tbank/receipt";
 import {
   BUNDLED_EQUIPMENT_MESSAGE,
   isEquipmentOrderLinkedToTrainingPayment,
+  isEquipmentOrderLinkedToTrainingPaymentTx,
   loadRentalSeatHoldContextTx,
 } from "@/lib/payments/training-equipment-checkout";
 import {
@@ -192,7 +193,7 @@ export async function cancelServiceOrder(params: {
       }
       return { ok: false as const, error: "Заказ уже закрыт" };
     }
-    if (await isEquipmentOrderLinkedToTrainingPayment(order.id)) {
+    if (await isEquipmentOrderLinkedToTrainingPaymentTx(tx, order.id)) {
       return { ok: false as const, error: BUNDLED_EQUIPMENT_MESSAGE };
     }
     await tx
