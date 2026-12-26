@@ -258,7 +258,12 @@ export async function staffAcceptServicePayment(
         return { ok: true as const, ...order };
       });
       if (!created.ok) return created;
-      return finishStaffPayment(created, params.method, params.actorUserId);
+      return finishStaffPayment(
+        created,
+        params.method,
+        params.actorUserId,
+        now,
+      );
     } catch (error) {
       if (isUniqueViolation(error)) {
         return { ok: false, error: "На этот месяц заказ уже есть" };
@@ -290,7 +295,7 @@ export async function staffAcceptServicePayment(
       return { ok: true as const, ...order };
     });
     if (!created.ok) return created;
-    return finishStaffPayment(created, params.method, params.actorUserId);
+    return finishStaffPayment(created, params.method, params.actorUserId, now);
   } catch (error) {
     if (isUniqueViolation(error)) {
       return { ok: false, error: "На эту тренировку аренда уже оформлена" };
@@ -704,11 +709,13 @@ async function finishStaffPayment(
   created: { orderId: string; amountCents: number },
   method: OnsiteMethod,
   actorUserId: string,
+  now: Date,
 ): Promise<Result<{ orderId: string; amountCents: number }>> {
   const paid = await markServiceOrderPaid({
     orderId: created.orderId,
     method,
     actorUserId,
+    now,
   });
   if (!paid.ok) return paid;
   return { ok: true, ...created };

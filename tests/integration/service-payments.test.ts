@@ -15,11 +15,27 @@ import {
 import { updateServiceTariff } from "@/lib/bike-services/tariffs";
 import { db } from "@/lib/db/client";
 import { payments, serviceOrders } from "@/lib/db/schema";
+import { shiftClubMonth } from "@/lib/domain/service-order/pricing";
 import { ensurePaymentForServiceOrder } from "@/lib/payments/checkout";
 import { confirmPaymentSucceeded } from "@/lib/payments/confirm-payment";
 import { listUserPayments } from "@/lib/payments/queries";
 import { setTbankFetchForTests } from "@/lib/payments/tbank/http";
 import { signTbankRequest } from "@/lib/payments/tbank/token";
+import {
+  clubDayKey,
+  currentClubMonth,
+  daysAfter,
+  endOfClubDay,
+  integrationNow,
+  partialRefundReceiptName,
+  pickPartialRefundLastDay,
+  STORAGE_MONTH_PRICE_CENTS,
+  shiftClubDayKey,
+  storageFullMonthFixture,
+  storageLapsedPeriodEnd,
+  storagePartialFixture,
+  whenNextMonthOpen,
+} from "./helpers/club-time";
 import {
   seedPublishedAnnouncement,
   seedRegistration,
@@ -28,7 +44,6 @@ import {
 import { useIntegrationDb } from "./helpers/setup";
 
 const run = process.env.OVAL_INTEGRATION === "1" ? describe : describe.skip;
-const nov18 = new Date("2026-11-18T10:00:00+06:00");
 
 run("service payments", () => {
   useIntegrationDb();
@@ -41,17 +56,22 @@ run("service payments", () => {
   it("confirms a service payment from pending and from failed", async () => {
     await enable("storage");
     process.env.BIKE_STORAGE_PRICE_RUB = "2000";
+    const fx = storagePartialFixture();
     const userId = await seedUser();
     const created = await createStorageOrder({
       userId,
-      month: "2026-11",
-      startDay: 18,
-      now: nov18,
+      month: fx.month,
+      startDay: fx.startDay,
+      now: fx.now,
     });
     expect(created.ok).toBe(true);
     if (!created.ok) return;
-    const ensured = await ensurePaymentForServiceOrder(created.orderId, userId);
-    expect(ensured.ok && ensured.payment?.amountCents).toBe(86_700);
+    const ensured = await ensurePaymentForServiceOrder(
+      created.orderId,
+      userId,
+      fx.now,
+    );
+    expect(ensured.ok && ensured.payment?.amountCents).toBe(fx.amountCents);
     if (!ensured.ok || !ensured.payment) return;
 
     await db
@@ -74,15 +94,20 @@ run("service payments", () => {
 
   it("activates storage from the mock webhook", async () => {
     await enable("storage");
+    const fx = storageFullMonthFixture();
     const userId = await seedUser("wh-mock-storage");
     const created = await createStorageOrder({
       userId,
-      month: "2026-11",
+      month: fx.month,
       startDay: 1,
-      now: nov18,
+      now: fx.now,
     });
     if (!created.ok) throw new Error("order");
-    const ensured = await ensurePaymentForServiceOrder(created.orderId, userId);
+    const ensured = await ensurePaymentForServiceOrder(
+      created.orderId,
+      userId,
+      fx.now,
+    );
     if (!ensured.ok || !ensured.payment) throw new Error("payment");
 
     const secret = process.env.PAYMENT_WEBHOOK_SECRET ?? "test-webhook-secret";
@@ -111,16 +136,21 @@ run("service payments", () => {
 
   it("activates storage from the T-Bank webhook", async () => {
     await enable("storage");
+    const fx = storageFullMonthFixture();
     const userId = await seedUser("wh-storage");
     const created = await createStorageOrder({
       userId,
-      month: "2026-11",
+      month: fx.month,
       startDay: 1,
-      now: nov18,
+      now: fx.now,
     });
     if (!created.ok) throw new Error("order");
     process.env.PAYMENT_PROVIDER = "tbank";
-    const ensured = await ensurePaymentForServiceOrder(created.orderId, userId);
+    const ensured = await ensurePaymentForServiceOrder(
+      created.orderId,
+      userId,
+      fx.now,
+    );
     process.env.PAYMENT_PROVIDER = "mock";
     if (!ensured.ok || !ensured.payment) throw new Error("payment");
     await db
@@ -155,22 +185,27 @@ run("service payments", () => {
 
   it("refunds orphan capture when webhook confirms a cancelled order", async () => {
     await enable("storage");
+    const fx = storageFullMonthFixture();
     const userId = await seedUser("orphan-wh");
     const created = await createStorageOrder({
       userId,
-      month: "2026-11",
+      month: fx.month,
       startDay: 1,
-      now: nov18,
+      now: fx.now,
     });
     if (!created.ok) throw new Error("order");
-    const ensured = await ensurePaymentForServiceOrder(created.orderId, userId);
+    const ensured = await ensurePaymentForServiceOrder(
+      created.orderId,
+      userId,
+      fx.now,
+    );
     if (!ensured.ok || !ensured.payment) throw new Error("payment");
     const cancelled = await cancelServiceOrder({
       orderId: created.orderId,
       actorUserId: userId,
       viewer: "participant",
       source: "user",
-      now: nov18,
+      now: fx.now,
     });
     expect(cancelled.ok).toBe(true);
     await db
@@ -199,7 +234,7 @@ run("service payments", () => {
       source: "webhook",
       webhookDeliveryId: "wh-orphan-1",
       webhookPayload: { Status: "CONFIRMED" },
-      now: nov18,
+      now: fx.now,
     });
     setTbankFetchForTests(null);
     expect(confirmed).toMatchObject({
@@ -229,20 +264,26 @@ run("service payments", () => {
 
   it("refunds lapsed storage capture on T-Bank webhook", async () => {
     await enable("storage");
+    const fx = storageFullMonthFixture();
+    const afterLapse = integrationNow();
+    const lapseEnd = storageLapsedPeriodEnd();
     const userId = await seedUser("lapsed-wh");
-    const nov21 = new Date("2026-11-21T10:00:00+06:00");
     const created = await createStorageOrder({
       userId,
-      month: "2026-11",
+      month: fx.month,
       startDay: 1,
-      now: nov18,
+      now: fx.now,
     });
     if (!created.ok) throw new Error("order");
-    const ensured = await ensurePaymentForServiceOrder(created.orderId, userId);
+    const ensured = await ensurePaymentForServiceOrder(
+      created.orderId,
+      userId,
+      fx.now,
+    );
     if (!ensured.ok || !ensured.payment) throw new Error("payment");
     await db
       .update(serviceOrders)
-      .set({ periodEndsAt: new Date("2026-11-19T17:59:59.000Z") })
+      .set({ periodEndsAt: lapseEnd })
       .where(eq(serviceOrders.id, created.orderId));
     await db
       .update(payments)
@@ -267,7 +308,7 @@ run("service payments", () => {
       externalId: "445566778",
       source: "webhook",
       webhookDeliveryId: "wh-lapsed-1",
-      now: nov21,
+      now: afterLapse,
     });
     setTbankFetchForTests(null);
     expect(confirmed).toMatchObject({
@@ -286,22 +327,27 @@ run("service payments", () => {
 
   it("cancels orphan service payment on mock webhook", async () => {
     await enable("storage");
+    const fx = storageFullMonthFixture();
     const userId = await seedUser("orphan-mock");
     const created = await createStorageOrder({
       userId,
-      month: "2026-11",
+      month: fx.month,
       startDay: 1,
-      now: nov18,
+      now: fx.now,
     });
     if (!created.ok) throw new Error("order");
-    const ensured = await ensurePaymentForServiceOrder(created.orderId, userId);
+    const ensured = await ensurePaymentForServiceOrder(
+      created.orderId,
+      userId,
+      fx.now,
+    );
     if (!ensured.ok || !ensured.payment) throw new Error("payment");
     await cancelServiceOrder({
       orderId: created.orderId,
       actorUserId: userId,
       viewer: "participant",
       source: "user",
-      now: nov18,
+      now: fx.now,
     });
 
     const secret = process.env.PAYMENT_WEBHOOK_SECRET ?? "test-webhook-secret";
@@ -334,16 +380,34 @@ run("service payments", () => {
   it("sends a partial Cancel with amount and leaves the order when Cancel fails", async () => {
     await enable("storage");
     process.env.BIKE_STORAGE_PRICE_RUB = "2000";
+    const fx = storagePartialFixture();
     const userId = await seedUser("partial-bank");
     const created = await createStorageOrder({
       userId,
-      month: "2026-11",
-      startDay: 18,
-      now: nov18,
+      month: fx.month,
+      startDay: fx.startDay,
+      now: fx.now,
     });
     if (!created.ok) throw new Error("order");
-    const ensured = await ensurePaymentForServiceOrder(created.orderId, userId);
+    const ensured = await ensurePaymentForServiceOrder(
+      created.orderId,
+      userId,
+      fx.now,
+    );
     if (!ensured.ok || !ensured.payment) throw new Error("payment");
+    const [orderRow] = await db
+      .select()
+      .from(serviceOrders)
+      .where(eq(serviceOrders.id, created.orderId));
+    if (!orderRow?.periodStartsAt || !orderRow.periodEndsAt) {
+      throw new Error("order period");
+    }
+    const refundPlan = pickPartialRefundLastDay({
+      amountCents: fx.amountCents,
+      periodStartsAt: orderRow.periodStartsAt,
+      periodEndsAt: orderRow.periodEndsAt,
+    });
+
     await db
       .update(serviceOrders)
       .set({ status: "active" })
@@ -372,8 +436,8 @@ run("service payments", () => {
       orderId: created.orderId,
       actorUserId: userId,
       mode: "partial",
-      lastDay: "2026-11-24",
-      now: nov18,
+      lastDay: refundPlan.lastDay,
+      now: fx.now,
     });
     expect(failed.ok).toBe(false);
     const [unchanged] = await db
@@ -384,14 +448,14 @@ run("service payments", () => {
       status: "active",
       refundedAmountCents: 0,
     });
-    expect(calls[0]?.Amount).toBe(40_000);
+    expect(calls[0]?.Amount).toBe(refundPlan.amountCents);
     const receipt = calls[0]?.Receipt as {
       Items?: { Name?: string; Amount?: number }[];
     };
     expect(receipt.Items?.[0]?.Name).toBe(
-      "Возврат: хранение велосипеда, ноябрь 25–30",
+      partialRefundReceiptName(refundPlan.lastDay, orderRow.periodEndsAt),
     );
-    expect(receipt.Items?.[0]?.Amount).toBe(40_000);
+    expect(receipt.Items?.[0]?.Amount).toBe(refundPlan.amountCents);
 
     setTbankFetchForTests(async () =>
       Response.json({
@@ -404,17 +468,20 @@ run("service payments", () => {
       orderId: created.orderId,
       actorUserId: userId,
       mode: "partial",
-      lastDay: "2026-11-24",
-      now: nov18,
+      lastDay: refundPlan.lastDay,
+      now: fx.now,
     });
-    expect(refunded).toMatchObject({ ok: true, amountCents: 40_000 });
+    expect(refunded).toMatchObject({
+      ok: true,
+      amountCents: refundPlan.amountCents,
+    });
     setTbankFetchForTests(null);
 
     const again = await refundServiceOrder({
       orderId: created.orderId,
       actorUserId: userId,
       mode: "full",
-      now: nov18,
+      now: fx.now,
     });
     expect(again.ok).toBe(false);
 
@@ -423,7 +490,7 @@ run("service payments", () => {
       PaymentId: "777888999",
       OrderId: `${ensured.payment.id}-1`,
       Status: "PARTIAL_REFUNDED",
-      Amount: 40_000,
+      Amount: refundPlan.amountCents,
       Success: true,
     };
     notice.Token = signTbankRequest(notice, "test-password");
@@ -441,23 +508,30 @@ run("service payments", () => {
       .where(eq(serviceOrders.id, created.orderId));
     expect(order).toMatchObject({
       status: "active",
-      refundedAmountCents: 40_000,
+      refundedAmountCents: refundPlan.amountCents,
     });
-    expect(order?.periodEndsAt?.toISOString()).toBe("2026-11-24T17:59:59.000Z");
+    expect(order?.periodEndsAt?.toISOString()).toBe(
+      endOfClubDay(refundPlan.lastDay).toISOString(),
+    );
   });
 
   it("sends full Cancel with receipt for online storage refund", async () => {
     await enable("storage");
     process.env.BIKE_STORAGE_PRICE_RUB = "2000";
+    const fx = storageFullMonthFixture();
     const userId = await seedUser("full-bank");
     const created = await createStorageOrder({
       userId,
-      month: "2026-11",
+      month: fx.month,
       startDay: 1,
-      now: nov18,
+      now: fx.now,
     });
     if (!created.ok) throw new Error("order");
-    const ensured = await ensurePaymentForServiceOrder(created.orderId, userId);
+    const ensured = await ensurePaymentForServiceOrder(
+      created.orderId,
+      userId,
+      fx.now,
+    );
     if (!ensured.ok || !ensured.payment) throw new Error("payment");
     await db
       .update(serviceOrders)
@@ -487,7 +561,7 @@ run("service payments", () => {
       orderId: created.orderId,
       actorUserId: userId,
       mode: "full",
-      now: nov18,
+      now: fx.now,
     });
     setTbankFetchForTests(null);
     expect(refunded.ok).toBe(true);
@@ -501,13 +575,18 @@ run("service payments", () => {
   it("sends full Cancel with receipt for online rental refund", async () => {
     await enable("rental");
     process.env.BIKE_RENTAL_PRICE_RUB = "600";
+    const now = integrationNow();
     const userId = await seedUser("rental-bank-full");
     const coach = await seedUser("rental-bank-coach");
     const { sessionId } = await seedPublishedAnnouncement();
     await seedRegistration(userId, sessionId);
-    const pending = await createRentalOrder({ userId, sessionId, now: nov18 });
+    const pending = await createRentalOrder({ userId, sessionId, now });
     if (!pending.ok) throw new Error("order");
-    const ensured = await ensurePaymentForServiceOrder(pending.orderId, userId);
+    const ensured = await ensurePaymentForServiceOrder(
+      pending.orderId,
+      userId,
+      now,
+    );
     if (!ensured.ok || !ensured.payment) throw new Error("payment");
     await db
       .update(serviceOrders)
@@ -537,7 +616,7 @@ run("service payments", () => {
       orderId: pending.orderId,
       actorUserId: coach,
       mode: "full",
-      now: nov18,
+      now,
     });
     setTbankFetchForTests(null);
     expect(refunded.ok).toBe(true);
@@ -551,6 +630,7 @@ run("service payments", () => {
   it("fully refunds a club bike paid in cash", async () => {
     await enable("rental");
     process.env.BIKE_RENTAL_PRICE_RUB = "600";
+    const now = integrationNow();
     const userId = await seedUser("rental-refund");
     const coach = await seedUser("rental-coach");
     const { sessionId } = await seedPublishedAnnouncement();
@@ -561,7 +641,7 @@ run("service payments", () => {
       sessionId,
       method: "cash",
       actorUserId: coach,
-      now: nov18,
+      now,
     });
     expect(accepted.ok).toBe(true);
     if (!accepted.ok) return;
@@ -569,7 +649,7 @@ run("service payments", () => {
       orderId: accepted.orderId,
       actorUserId: coach,
       mode: "full",
-      now: nov18,
+      now,
     });
     expect(refunded).toMatchObject({ ok: true, amountCents: 60_000 });
     const [order] = await db
@@ -589,29 +669,30 @@ run("service payments", () => {
 
   it("merges users when only lapsed pending storage conflicts on paper", async () => {
     await enable("storage");
+    const fx = storageFullMonthFixture();
+    const lapseEnd = storageLapsedPeriodEnd();
     const sourceId = await seedUser("merge-lapsed-src");
     const targetId = await seedUser("merge-lapsed-tgt");
     const nov = await createStorageOrder({
       userId: sourceId,
-      month: "2026-11",
+      month: fx.month,
       startDay: 1,
-      now: nov18,
+      now: fx.now,
     });
     const dec = await createStorageOrder({
       userId: targetId,
-      month: "2026-11",
+      month: fx.month,
       startDay: 1,
-      now: nov18,
+      now: fx.now,
     });
     expect(nov.ok && dec.ok).toBe(true);
     if (!nov.ok || !dec.ok) return;
     await db
       .update(serviceOrders)
-      .set({ periodEndsAt: new Date("2026-11-19T17:59:59.000Z") })
+      .set({ periodEndsAt: lapseEnd })
       .where(inArray(serviceOrders.id, [nov.orderId, dec.orderId]));
-    const nov21 = new Date("2026-11-21T10:00:00+06:00");
     expect(
-      await findServiceOrderMergeConflicts(sourceId, targetId, nov21),
+      await findServiceOrderMergeConflicts(sourceId, targetId),
     ).toHaveLength(0);
     await mergeUsers({
       sourceUserId: sourceId,
@@ -629,9 +710,10 @@ run("service payments", () => {
 
   it("refuses to merge two open storage orders for the same month", async () => {
     await enable("storage");
+    const fx = storageFullMonthFixture();
     const sourceId = await seedUser("merge-source-bike");
     const targetId = await seedUser("merge-target-bike");
-    const month = { month: "2026-11", startDay: 1, now: nov18 };
+    const month = { month: fx.month, startDay: 1 as const, now: fx.now };
     expect((await createStorageOrder({ userId: sourceId, ...month })).ok).toBe(
       true,
     );
@@ -639,7 +721,7 @@ run("service payments", () => {
       true,
     );
     expect(
-      await findServiceOrderMergeConflicts(sourceId, targetId),
+      await findServiceOrderMergeConflicts(sourceId, targetId, fx.now),
     ).toHaveLength(1);
     await expect(
       mergeUsers({
@@ -659,16 +741,19 @@ run("service payments", () => {
 
   it("merges users and moves open storage orders on different months", async () => {
     await enable("storage");
+    const now = integrationNow();
+    const openNext = whenNextMonthOpen(now);
     const sourceId = await seedUser("merge-svc-src");
     const targetId = await seedUser("merge-svc-tgt");
-    const nov25 = new Date("2026-11-25T10:00:00+06:00");
+    const current = currentClubMonth(now);
+    const next = shiftClubMonth(current, 1);
     expect(
       (
         await createStorageOrder({
           userId: sourceId,
-          month: "2026-11",
+          month: current,
           startDay: 1,
-          now: nov18,
+          now,
         })
       ).ok,
     ).toBe(true);
@@ -676,9 +761,9 @@ run("service payments", () => {
       (
         await createStorageOrder({
           userId: targetId,
-          month: "2026-12",
+          month: next,
           startDay: 1,
-          now: nov25,
+          now: openNext,
         })
       ).ok,
     ).toBe(true);
@@ -699,12 +784,13 @@ run("service payments", () => {
 
   it("lets a pending order be paid after the tariff is turned off", async () => {
     await enable("storage");
+    const fx = storageFullMonthFixture();
     const userId = await seedUser("pending-off");
     const created = await createStorageOrder({
       userId,
-      month: "2026-11",
+      month: fx.month,
       startDay: 1,
-      now: nov18,
+      now: fx.now,
     });
     if (!created.ok) throw new Error("order");
     const actor = await seedUser("tariff-off-admin");
@@ -716,43 +802,44 @@ run("service payments", () => {
     expect(disabled.ok).toBe(true);
     const blocked = await createStorageOrder({
       userId,
-      month: "2026-12",
+      month: shiftClubMonth(fx.month, 1),
       startDay: 1,
-      now: new Date("2026-11-25T10:00:00+06:00"),
+      now: whenNextMonthOpen(fx.now),
     });
     expect(blocked.ok).toBe(false);
 
     const ensured = await ensurePaymentForServiceOrder(
       created.orderId,
       userId,
-      nov18,
+      fx.now,
     );
     expect(ensured.ok).toBe(true);
     if (!ensured.ok || !ensured.payment) return;
-    expect(ensured.payment.amountCents).toBe(200_000);
+    expect(ensured.payment.amountCents).toBe(STORAGE_MONTH_PRICE_CENTS);
   });
 
   it("fully refunds a paid storage order", async () => {
     await enable("storage");
+    const fx = storagePartialFixture();
     const userId = await seedUser("storage-full-ref");
     const coach = await seedUser("coach-sfr");
     const accepted = await staffAcceptServicePayment({
       userId,
       kind: "storage",
-      month: "2026-11",
-      startDay: 18,
+      month: fx.month,
+      startDay: fx.startDay,
       method: "cash",
       actorUserId: coach,
-      now: nov18,
+      now: fx.now,
     });
     if (!accepted.ok) throw new Error("order");
     const refunded = await refundServiceOrder({
       orderId: accepted.orderId,
       actorUserId: coach,
       mode: "full",
-      now: nov18,
+      now: fx.now,
     });
-    expect(refunded).toMatchObject({ ok: true, amountCents: 86_700 });
+    expect(refunded).toMatchObject({ ok: true, amountCents: fx.amountCents });
     const [order] = await db
       .select()
       .from(serviceOrders)
