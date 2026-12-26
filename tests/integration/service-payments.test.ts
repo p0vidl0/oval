@@ -22,15 +22,12 @@ import { listUserPayments } from "@/lib/payments/queries";
 import { setTbankFetchForTests } from "@/lib/payments/tbank/http";
 import { signTbankRequest } from "@/lib/payments/tbank/token";
 import {
-  clubDayKey,
   currentClubMonth,
-  daysAfter,
   endOfClubDay,
   integrationNow,
   partialRefundReceiptName,
   pickPartialRefundLastDay,
   STORAGE_MONTH_PRICE_CENTS,
-  shiftClubDayKey,
   storageFullMonthFixture,
   storageLapsedPeriodEnd,
   storagePartialFixture,
