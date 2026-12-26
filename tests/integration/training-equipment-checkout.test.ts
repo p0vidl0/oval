@@ -922,4 +922,152 @@ run("training checkout with equipment", () => {
     expect(active[0]?.trainingSessionId).toBe(to.sessionId);
     expect(orders.some((row) => row.status === "cancelled")).toBe(true);
   });
+
+  it("cancels destination pending equipment when transferring training without rental", async () => {
+    const userId = await seedUser("equipment-transfer-plain");
+    const coach = await seedUser("equipment-transfer-plain-coach");
+    const from = await seedPublishedAnnouncement({
+      priceCents: 40_000,
+      title: "From plain",
+    });
+    const to = await seedPublishedAnnouncement({
+      priceCents: 40_000,
+      title: "To plain",
+    });
+    const fromReg = await seedRegistration(userId, from.sessionId);
+    await ensurePaymentForRegistration(fromReg, userId);
+    expect(
+      (
+        await applyTrainingCheckoutChoice({
+          registrationId: fromReg,
+          userId,
+          withEquipment: false,
+        })
+      ).ok,
+    ).toBe(true);
+    const [fromPay] = await db
+      .select()
+      .from(payments)
+      .where(eq(payments.registrationId, fromReg));
+    await confirmPaymentSucceeded({
+      paymentId: fromPay!.id,
+      provider: fromPay!.provider,
+      webhookDeliveryId: `trplain-${Date.now()}`,
+      source: "admin_mock",
+    });
+    const toReg = await seedRegistration(userId, to.sessionId);
+    await ensurePaymentForRegistration(toReg, userId);
+    expect(
+      (
+        await applyTrainingCheckoutChoice({
+          registrationId: toReg,
+          userId,
+          withEquipment: true,
+        })
+      ).ok,
+    ).toBe(true);
+    await transferRegistration({
+      registrationId: fromReg,
+      targetSessionId: to.sessionId,
+      actorUserId: coach,
+    });
+    const [destPay] = await db
+      .select()
+      .from(payments)
+      .where(eq(payments.registrationId, toReg));
+    expect(destPay?.status).toBe("cancelled");
+    const [order] = await db
+      .select()
+      .from(serviceOrders)
+      .where(eq(serviceOrders.userId, userId));
+    expect(order?.status).toBe("cancelled");
+    expect(order?.trainingSessionId).toBe(to.sessionId);
+  });
+
+  it("does not refund the bank for a moved registration", async () => {
+    process.env.TBANK_TERMINAL_KEY = "TestTerminal";
+    process.env.TBANK_PASSWORD = "test-password";
+    process.env.PAYMENT_PROVIDER = "tbank";
+    process.env.BETTER_AUTH_URL = "https://velodrom55.ru";
+    const userId = await seedUser("equipment-stale-refund");
+    const coach = await seedUser("equipment-stale-refund-coach");
+    const from = await seedPublishedAnnouncement({
+      priceCents: 40_000,
+      title: "From stale refund",
+    });
+    const mid = await seedPublishedAnnouncement({
+      priceCents: 40_000,
+      title: "Mid stale refund",
+    });
+    const to = await seedPublishedAnnouncement({
+      priceCents: 40_000,
+      title: "To stale refund",
+    });
+    const regId = await seedRegistration(userId, from.sessionId);
+    const paymentId = await seedPendingPayment(userId, regId, 40_000, "tbank");
+    await db
+      .update(payments)
+      .set({
+        status: "succeeded",
+        externalId: "777888999",
+        method: "online",
+      })
+      .where(eq(payments.id, paymentId));
+    await db
+      .update(registrations)
+      .set({ paymentState: "paid" })
+      .where(eq(registrations.id, regId));
+    await transferRegistration({
+      registrationId: regId,
+      targetSessionId: mid.sessionId,
+      actorUserId: coach,
+    });
+    const [midReg] = await db
+      .select()
+      .from(registrations)
+      .where(
+        and(
+          eq(registrations.userId, userId),
+          eq(registrations.trainingSessionId, mid.sessionId),
+        ),
+      );
+    await transferRegistration({
+      registrationId: midReg!.id,
+      targetSessionId: to.sessionId,
+      actorUserId: coach,
+    });
+    let cancelCalls = 0;
+    setTbankFetchForTests(async () => {
+      cancelCalls += 1;
+      return Response.json({
+        Success: true,
+        ErrorCode: "0",
+        Status: "REFUNDED",
+      });
+    });
+    await expect(
+      refundRegistration({
+        registrationId: midReg!.id,
+        actorUserId: coach,
+      }),
+    ).rejects.toThrow(/оплаченной записи/);
+    setTbankFetchForTests(null);
+    expect(cancelCalls).toBe(0);
+    const [pay] = await db
+      .select()
+      .from(payments)
+      .where(eq(payments.id, paymentId));
+    expect(pay?.status).toBe("succeeded");
+    const [dest] = await db
+      .select()
+      .from(registrations)
+      .where(
+        and(
+          eq(registrations.userId, userId),
+          eq(registrations.trainingSessionId, to.sessionId),
+        ),
+      );
+    expect(dest?.paymentState).toBe("paid");
+    expect(dest?.status).toBe("active");
+  });
 });

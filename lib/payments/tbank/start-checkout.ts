@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { db } from "@/lib/db/client";
-import { payments } from "@/lib/db/schema";
+import { payments, registrations } from "@/lib/db/schema";
 import { isTbankPaymentProvider } from "@/lib/payments/config";
 import type { PaymentPurpose } from "@/lib/payments/purpose";
 import { tbankInit } from "@/lib/payments/tbank/client";
@@ -40,6 +40,29 @@ type PrepareResult =
 const CHECKOUT_CHANGED_MESSAGE =
   "Сумма оплаты изменилась. Обновите страницу и оплатите снова.";
 
+function isOpenCheckoutPayment(status: string) {
+  return status === "pending" || status === "failed";
+}
+
+async function trainingRegistrationStillDue(
+  tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
+  payment: typeof payments.$inferSelect,
+) {
+  if (payment.kind !== "training" || !payment.registrationId) return true;
+  const rows = await tx
+    .select({
+      status: registrations.status,
+      paymentState: registrations.paymentState,
+    })
+    .from(registrations)
+    .where(eq(registrations.id, payment.registrationId))
+    .limit(1);
+  const registration = rows[0];
+  return (
+    registration?.status === "active" && registration.paymentState === "due"
+  );
+}
+
 async function prepareTbankCheckout(params: {
   paymentId: string;
   amountCents: number;
@@ -52,7 +75,10 @@ async function prepareTbankCheckout(params: {
       .where(eq(payments.id, params.paymentId))
       .for("update");
     const payment = rows[0];
-    if (!payment || payment.status === "succeeded") {
+    if (!payment || !isOpenCheckoutPayment(payment.status)) {
+      return { kind: "unavailable", error: "Платёж недоступен" };
+    }
+    if (!(await trainingRegistrationStillDue(tx, payment))) {
       return { kind: "unavailable", error: "Платёж недоступен" };
     }
     if (payment.amountCents !== params.amountCents) {
@@ -178,7 +204,16 @@ export async function startTbankCheckout(params: {
       .where(eq(payments.id, paymentId))
       .for("update");
     const payment = rows[0];
-    if (!payment || payment.status === "succeeded") {
+    const currentAttempt =
+      typeof payment?.metadata?.tbankAttempt === "number"
+        ? payment.metadata.tbankAttempt
+        : Number(payment?.metadata?.tbankAttempt);
+    if (
+      !payment ||
+      !isOpenCheckoutPayment(payment.status) ||
+      currentAttempt !== attempt ||
+      !(await trainingRegistrationStillDue(tx, payment))
+    ) {
       return { ok: false as const, stalePaymentId: init.paymentId };
     }
     const currentSignature =

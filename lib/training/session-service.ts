@@ -4,12 +4,14 @@
  */
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { savePinnedForState } from "@/lib/admin/post-pinning";
+import { insertServiceOrderEvents } from "@/lib/bike-services/events";
 import { closeRentalsForSession } from "@/lib/bike-services/service";
 import { db } from "@/lib/db/client";
 import {
   feedPosts,
   payments,
   registrations,
+  serviceOrders,
   trainingSessionEvents,
   trainingSessions,
 } from "@/lib/db/schema";
@@ -17,7 +19,12 @@ import { insertRegistrationEvents } from "@/lib/domain/registration/events";
 import { livePostCondition } from "@/lib/feed/publication";
 import { allocatePostSlug, instantForNewPostSlug } from "@/lib/feed/slug";
 import { getTrainingPaymentForRegistration } from "@/lib/payments/checkout";
-import { refundRegistrationInTx } from "@/lib/payments/refund-registration-db";
+import {
+  claimRefundForRegistration,
+  clearRefundClaim,
+  isRefundClaimed,
+  refundRegistrationInTx,
+} from "@/lib/payments/refund-registration-db";
 import { refundProviderPaymentIfNeeded } from "@/lib/payments/refund-with-provider";
 import { buildTrainingRefundReceipt } from "@/lib/payments/reverse-capture";
 import {
@@ -438,6 +445,20 @@ async function transferRegistrationInTx(
   if (!from || from.status !== "active" || from.paymentState !== "paid") {
     fail("Перенос возможен только с оплаченной записи");
   }
+  const sourcePayment = await getTrainingPaymentForRegistration(
+    fromRegistrationId,
+    tx,
+  );
+  if (sourcePayment) {
+    const lockedPay = await tx
+      .select()
+      .from(payments)
+      .where(eq(payments.id, sourcePayment.id))
+      .for("update");
+    if (isRefundClaimed(lockedPay[0]?.metadata ?? sourcePayment.metadata)) {
+      fail("Сначала завершите возврат этой записи");
+    }
+  }
   if (from.trainingSessionId === targetSessionId) {
     fail("Выберите другую тренировку");
   }
@@ -555,6 +576,11 @@ async function closeDestinationPendingPayment(
     .for("update");
   const payment = payRows[0];
   if (!payment || payment.status === "succeeded") return;
+  await closePendingBundledRental(tx, {
+    payment,
+    now: params.now,
+  });
+  if (payment.status === "cancelled") return;
   const metadata = rememberStaleTbankPaymentId(
     { ...(payment.metadata ?? {}) },
     payment.externalId,
@@ -570,11 +596,52 @@ async function closeDestinationPendingPayment(
     .where(eq(payments.id, payment.id));
 }
 
+async function closePendingBundledRental(
+  tx: Tx,
+  params: {
+    payment: typeof payments.$inferSelect;
+    now: Date;
+  },
+) {
+  const orderId =
+    typeof params.payment.metadata?.equipmentOrderId === "string"
+      ? params.payment.metadata.equipmentOrderId
+      : null;
+  if (!orderId) return;
+  const orderRows = await tx
+    .select()
+    .from(serviceOrders)
+    .where(eq(serviceOrders.id, orderId))
+    .for("update");
+  const order = orderRows[0];
+  if (!order || order.kind !== "rental" || order.status !== "pending") return;
+  await tx
+    .update(serviceOrders)
+    .set({
+      status: "cancelled",
+      cancelledBy: "admin",
+      updatedAt: params.now,
+    })
+    .where(eq(serviceOrders.id, order.id));
+  await insertServiceOrderEvents(tx, [
+    {
+      orderId: order.id,
+      kind: "cancelled",
+      actorUserId: null,
+      payload: { cancelledBy: "admin", reason: "transfer_target" },
+    },
+  ]);
+}
+
 export async function refundRegistration(params: {
   registrationId: string;
   actorUserId: string | null;
 }): Promise<{ sessionId: string }> {
-  const pay = await getTrainingPaymentForRegistration(params.registrationId);
+  const claimed = await claimRefundForRegistration(params.registrationId);
+  if (claimed.kind === "already") {
+    return { sessionId: claimed.sessionId };
+  }
+  const pay = claimed.payment;
   if (pay) {
     const receipt = await buildTrainingRefundReceipt(pay.id, pay.amountCents);
     const bank = await refundProviderPaymentIfNeeded(
@@ -584,6 +651,7 @@ export async function refundRegistration(params: {
         : { amountCents: pay.amountCents },
     );
     if (!bank.ok) {
+      await clearRefundClaim(pay.id);
       fail(bank.error);
     }
   }

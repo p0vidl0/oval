@@ -1,14 +1,96 @@
 import { eq } from "drizzle-orm";
-import type { db } from "@/lib/db/client";
+import { db } from "@/lib/db/client";
 import { payments, registrations } from "@/lib/db/schema";
 import { insertRegistrationEvents } from "@/lib/domain/registration/events";
 import { getTrainingPaymentForRegistration } from "@/lib/payments/checkout";
 import { refundBundledEquipmentForTrainingPayment } from "@/lib/payments/training-equipment-checkout";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+type PaymentRow = typeof payments.$inferSelect;
 
 function fail(message: string): never {
   throw new Error(message);
+}
+
+export function isRefundClaimed(
+  metadata: Record<string, unknown> | null | undefined,
+): boolean {
+  return typeof metadata?.refundClaimedAt === "string";
+}
+
+function withoutRefundClaim(
+  metadata: Record<string, unknown> | null | undefined,
+): Record<string, unknown> {
+  const next = { ...(metadata ?? {}) };
+  delete next.refundClaimedAt;
+  return next;
+}
+
+/** Проверяет запись и ставит заявку на возврат до вызова банка. */
+export async function claimRefundForRegistration(
+  registrationId: string,
+): Promise<
+  | { kind: "already"; sessionId: string }
+  | { kind: "ready"; sessionId: string; payment: PaymentRow | null }
+> {
+  return db.transaction(async (tx) => {
+    const rows = await tx
+      .select()
+      .from(registrations)
+      .where(eq(registrations.id, registrationId))
+      .for("update");
+    const reg = rows[0] ?? fail("Запись не найдена");
+    if (reg.paymentState === "refunded") {
+      return { kind: "already", sessionId: reg.trainingSessionId };
+    }
+    if (reg.status !== "active" || reg.paymentState !== "paid") {
+      fail("Возврат возможен только по оплаченной записи");
+    }
+
+    const pay = await getTrainingPaymentForRegistration(registrationId, tx);
+    if (!pay) {
+      return { kind: "ready", sessionId: reg.trainingSessionId, payment: null };
+    }
+    const locked = await tx
+      .select()
+      .from(payments)
+      .where(eq(payments.id, pay.id))
+      .for("update");
+    const payment = locked[0] ?? pay;
+    const claimedAt = new Date().toISOString();
+    const metadata = {
+      ...(payment.metadata ?? {}),
+      refundClaimedAt: claimedAt,
+    };
+    await tx
+      .update(payments)
+      .set({ metadata, updatedAt: new Date() })
+      .where(eq(payments.id, payment.id));
+    return {
+      kind: "ready",
+      sessionId: reg.trainingSessionId,
+      payment: { ...payment, metadata },
+    };
+  });
+}
+
+export async function clearRefundClaim(paymentId: string) {
+  await db.transaction(async (tx) => {
+    const rows = await tx
+      .select()
+      .from(payments)
+      .where(eq(payments.id, paymentId))
+      .for("update");
+    const payment = rows[0];
+    if (!payment || !isRefundClaimed(payment.metadata)) return;
+    await tx
+      .update(payments)
+      .set({
+        metadata: withoutRefundClaim(payment.metadata),
+        updatedAt: new Date(),
+      })
+      .where(eq(payments.id, paymentId));
+  });
 }
 
 export async function refundRegistrationInTx(
@@ -47,7 +129,7 @@ export async function refundRegistrationInTx(
       .set({
         status: "cancelled",
         metadata: {
-          ...(pay.metadata ?? {}),
+          ...withoutRefundClaim(pay.metadata),
           refundedAt: now.toISOString(),
           refundedBy: actorUserId,
         },
