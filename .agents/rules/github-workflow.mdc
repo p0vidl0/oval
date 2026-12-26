@@ -1,0 +1,13 @@
+---
+description: GitHub Issues, PR, branches, CI — oval delivery flow
+globs: .github/**,scripts/github/**,docs/engineering/github-workflow.md
+alwaysApply: false
+---
+
+# GitHub workflow (oval)
+
+- Тикет = **issue**; в PR в `master` — `Closes #N`.
+- Ветки: **`issue-<N>-<kebab-slug>`** только.
+- CI на PR (`ci.yml`): `validate-full` + `test-integration`; деплой только merge в `master` (`deploy-vps.yml`).
+- Не пушить в `master` напрямую после branch protection.
+- Полный флоу: [`docs/engineering/github-workflow.md`](../../docs/engineering/github-workflow.md).

@@ -65,4 +65,8 @@ Patterns worth reusing:
 
 ## CI
 
-[`.github/workflows/deploy-vps.yml`](../../.github/workflows/deploy-vps.yml) on push to `master` (and `workflow_dispatch`): `unit` (`validate-full`) and `integration` run in parallel. The image build and VPS deploy start only after both succeed.
+**Pull requests → `master`:** [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) — `unit` (`validate-full`) and `integration` in parallel. Required for merge via [branch protection](github-workflow.md).
+
+**Push to `master`** (after merge) and **`workflow_dispatch`:** [`.github/workflows/deploy-vps.yml`](../../.github/workflows/deploy-vps.yml) — build/push image and VPS deploy only (no duplicate test jobs).
+
+Workflow for humans: [`github-workflow.md`](github-workflow.md).

@@ -6,3 +6,5 @@
 - **Product plan:** [`PLAN.md`](../../PLAN.md).
 
 When you introduce a repeatable workflow (webhooks, payments, bots), add or extend a scoped `.mdc` and a row in `maintain-rules.mdc`.
+
+Delivery on GitHub (issues, PR, CI): [`github-workflow.md`](github-workflow.md).
