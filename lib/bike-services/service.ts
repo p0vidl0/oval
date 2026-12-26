@@ -92,6 +92,7 @@ export async function createStorageOrder(params: {
         amountCents: plan.amountCents,
         currency: "RUB",
         source: "self",
+        createdAt: now,
       });
       await insertServiceOrderEvents(tx, [
         {
@@ -147,6 +148,7 @@ export async function createRentalOrder(params: {
         amountCents: gate.amountCents,
         currency: "RUB",
         source: "self",
+        createdAt: now,
       });
       await insertServiceOrderEvents(tx, [
         {
@@ -263,6 +265,7 @@ export async function staffAcceptServicePayment(
           periodEndsAt: plan.endsAt,
           trainingSessionId: null,
           payload: { month: plan.month, startDay: params.startDay },
+          now,
         });
         return { ok: true as const, ...order };
       });
@@ -300,6 +303,7 @@ export async function staffAcceptServicePayment(
         periodEndsAt: null,
         trainingSessionId: params.sessionId,
         payload: { sessionId: params.sessionId },
+        now,
       });
       return { ok: true as const, ...order };
     });
@@ -692,6 +696,7 @@ async function insertPendingStaffOrder(
     periodEndsAt: Date | null;
     trainingSessionId: string | null;
     payload: Record<string, unknown>;
+    now: Date;
   },
 ): Promise<{ orderId: string; amountCents: number }> {
   const orderId = crypto.randomUUID();
@@ -707,6 +712,7 @@ async function insertPendingStaffOrder(
     amountCents: params.amountCents,
     currency: "RUB",
     source: "staff",
+    createdAt: params.now,
   });
   await insertServiceOrderEvents(tx, [
     {

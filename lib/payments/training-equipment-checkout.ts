@@ -431,6 +431,7 @@ export async function applyTrainingCheckoutChoice(params: {
           amountCents: equipmentCents,
           currency: "RUB",
           source: "self",
+          createdAt: now,
         });
         await insertServiceOrderEvents(tx, [
           {
