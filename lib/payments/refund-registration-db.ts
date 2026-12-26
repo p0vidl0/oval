@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import type { db } from "@/lib/db/client";
 import { payments, registrations } from "@/lib/db/schema";
 import { insertRegistrationEvents } from "@/lib/domain/registration/events";
+import { refundBundledEquipmentForTrainingPayment } from "@/lib/payments/training-equipment-checkout";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -66,5 +67,12 @@ export async function refundRegistrationInTx(
       actorUserId,
     },
   ]);
+  if (pay) {
+    await refundBundledEquipmentForTrainingPayment(tx, {
+      paymentId: pay.id,
+      actorUserId,
+      now,
+    });
+  }
   return reg.trainingSessionId;
 }

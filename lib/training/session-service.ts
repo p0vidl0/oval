@@ -19,6 +19,7 @@ import { getPaymentByRegistrationId } from "@/lib/payments/checkout";
 import { refundRegistrationInTx } from "@/lib/payments/refund-registration-db";
 import { refundProviderPaymentIfNeeded } from "@/lib/payments/refund-with-provider";
 import { buildTrainingRefundReceipt } from "@/lib/payments/reverse-capture";
+import { transferActiveEquipmentOrder } from "@/lib/payments/training-equipment-checkout";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -506,6 +507,14 @@ async function transferRegistrationInTx(
       actorUserId,
     },
   ]);
+
+  const equipment = await transferActiveEquipmentOrder(tx, {
+    userId: from.userId,
+    fromSessionId: from.trainingSessionId,
+    targetSessionId,
+    now,
+  });
+  if (!equipment.ok) fail(equipment.error);
 
   return { fromSessionId: from.trainingSessionId };
 }

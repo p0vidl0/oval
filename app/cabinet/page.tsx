@@ -6,7 +6,6 @@ import { SignOutButton } from "@/app/cabinet/sign-out-button";
 import { AuthMethodsPanel } from "@/components/cabinet/auth-methods-panel";
 import { BikeRentalOfferSetting } from "@/components/cabinet/bike-rental-offer-setting";
 import { BikeServicesPanel } from "@/components/cabinet/bike-services-panel";
-import { BookingRental } from "@/components/cabinet/booking-rental";
 import {
   CabinetPayments,
   cabinetSectionHref,
@@ -268,16 +267,6 @@ export default async function CabinetPage({ searchParams }: Props) {
                                   Ждёт оплаты · {price}
                                 </NlStatus>
                               ) : null}
-                              <BookingRental
-                                session={training}
-                                now={now}
-                                rentalEnabled={
-                                  bike.rentalEnabled && rentalOfferEnabled
-                                }
-                                rentalPriceCents={bike.rentalPriceCents}
-                                rentalCapacity={bike.rentalCapacity}
-                                rental={rentalsBySession.get(training.id)}
-                              />
                             </div>
                             <div className="nl-cabinet-booking__actions">
                               {showPay ? (
@@ -429,7 +418,7 @@ export default async function CabinetPage({ searchParams }: Props) {
 
             <section className="nl-cabinet-section">
               <h2 className="nl-display nl-cabinet-section__title">
-                Аренда велосипеда
+                Инвентарь клуба
               </h2>
               <div className="nl-aside-card">
                 <BikeRentalOfferSetting

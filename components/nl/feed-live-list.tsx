@@ -4,7 +4,6 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { FeedCancelButton } from "@/components/nl/feed-cancel-button";
 import { NlFeedPostCard } from "@/components/nl/feed-post-card";
 import { FeedRegisterButton } from "@/components/nl/feed-register-button";
-import { FeedRentalOffer } from "@/components/nl/feed-rental-offer";
 import { adminSessionHref } from "@/lib/admin/routes";
 import { initialPaymentState } from "@/lib/domain/registration/types";
 import {
@@ -313,25 +312,7 @@ export function FeedLiveList({
                 !isLoggedIn && card.actions.canRegister
                   ? card.actions.registerHref
                   : undefined,
-              rental:
-                reg && card.rental && card.training ? (
-                  <FeedRentalOffer
-                    session={{
-                      id: card.training.sessionId,
-                      status: card.training.status,
-                      startsAt: new Date(card.training.startsAt),
-                      registrationEnabled: card.training.registrationEnabled,
-                      registrationOpensAt: card.training.registrationOpensAt
-                        ? new Date(card.training.registrationOpensAt)
-                        : null,
-                      registrationClosesAt: card.training.registrationClosesAt
-                        ? new Date(card.training.registrationClosesAt)
-                        : null,
-                    }}
-                    rental={card.rental}
-                    returnTo={postPath(card.postSlug, card.type)}
-                  />
-                ) : undefined,
+              rental: undefined,
               payHref: card.actions.payHref,
               payLabel: card.actions.payLabel,
               externalHref: card.actions.externalHref,

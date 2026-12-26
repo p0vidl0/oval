@@ -12,6 +12,7 @@ import {
 import { isTbankPaymentProvider } from "@/lib/payments/config";
 import { paymentPurpose, paymentPurposeForOrder } from "@/lib/payments/purpose";
 import { startTbankCheckout } from "@/lib/payments/tbank/start-checkout";
+import { applyTrainingCheckoutChoice } from "@/lib/payments/training-equipment-checkout";
 
 function normalizePhone(raw: string): string | undefined {
   const digits = raw.replace(/\D/g, "");
@@ -40,6 +41,9 @@ export async function beginOnlinePaymentAction(formData: FormData): Promise<{
     formData.get("receipt_contact") ?? "",
   ).trim();
 
+  const withEquipment =
+    !serviceOrderId && String(formData.get("with_equipment") ?? "") === "1";
+
   const checkout = serviceOrderId
     ? await ensurePaymentForServiceOrder(serviceOrderId, session.user.id)
     : await ensurePaymentForRegistration(registrationId, session.user.id);
@@ -53,7 +57,8 @@ export async function beginOnlinePaymentAction(formData: FormData): Promise<{
           : "Запись недоступна",
     };
   }
-  const purpose =
+
+  let purpose =
     "order" in checkout
       ? paymentPurposeForOrder({
           order: checkout.order,
@@ -63,7 +68,24 @@ export async function beginOnlinePaymentAction(formData: FormData): Promise<{
           kind: "training",
           registrationId,
           session: checkout.session,
+          withEquipment: false,
         });
+  let amountCents = checkout.payment.amountCents;
+  let checkoutSignature: string | undefined;
+
+  if (!serviceOrderId) {
+    const applied = await applyTrainingCheckoutChoice({
+      registrationId,
+      userId: session.user.id,
+      withEquipment,
+    });
+    if (!applied.ok) {
+      return { ok: false, error: applied.error };
+    }
+    purpose = applied.purpose;
+    amountCents = applied.amountCents;
+    checkoutSignature = applied.checkoutSignature;
+  }
 
   if (!isTbankPaymentProvider()) {
     return { ok: false, error: "Онлайн-оплата не настроена" };
@@ -101,8 +123,9 @@ export async function beginOnlinePaymentAction(formData: FormData): Promise<{
   const started = await startTbankCheckout({
     paymentId: checkout.payment.id,
     purpose,
-    amountCents: checkout.payment.amountCents,
+    amountCents,
     receiptContact: { email, phone },
+    checkoutSignature,
   });
   if (!started.ok) {
     return { ok: false, error: started.error };

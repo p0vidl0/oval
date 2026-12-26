@@ -84,11 +84,13 @@ export async function buildTrainingRefundReceipt(
     .limit(1);
   const row = rows[0];
   if (!row) return null;
+  const withEquipment = row.payment.metadata?.withEquipment === true;
   const itemName = serviceRefundReceiptItemName(
     paymentPurpose({
       kind: "training",
       registrationId: row.registration.id,
       session: row.session,
+      withEquipment,
     }).receiptItemName,
   );
   return buildTbankReceipt({

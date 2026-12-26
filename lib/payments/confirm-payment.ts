@@ -15,6 +15,7 @@ import {
 } from "@/lib/db/schema";
 import { insertRegistrationEvents } from "@/lib/domain/registration/events";
 import { reverseOrphanServiceCapture } from "@/lib/payments/reverse-capture";
+import { readTrainingEquipmentMeta } from "@/lib/payments/training-equipment-metadata";
 import { publishSessionRegistrationsChanged } from "@/lib/realtime/publish-session-registrations-changed";
 
 export type ConfirmPaymentResult =
@@ -159,6 +160,37 @@ export async function confirmPaymentSucceeded(params: {
             },
           ]);
         }
+        const equipment = readTrainingEquipmentMeta(payment.metadata);
+        if (equipment.equipmentOrderId) {
+          const activated = await tx
+            .update(serviceOrders)
+            .set({ status: "active", updatedAt: now })
+            .where(
+              and(
+                eq(serviceOrders.id, equipment.equipmentOrderId),
+                eq(serviceOrders.status, "pending"),
+              ),
+            )
+            .returning({ trainingSessionId: serviceOrders.trainingSessionId });
+          const order = activated[0];
+          if (order) {
+            rentalSessionId = order.trainingSessionId;
+            await insertServiceOrderEvents(tx, [
+              {
+                orderId: equipment.equipmentOrderId,
+                kind: "payment_succeeded",
+                payload: {
+                  paymentId: payment.id,
+                  amountCents: equipment.equipmentCents,
+                  source: params.source ?? "webhook",
+                  method: params.method ?? payment.method,
+                  bundledWithTraining: true,
+                },
+                actorUserId: params.actorUserId ?? null,
+              },
+            ]);
+          }
+        }
         return;
       }
 
@@ -226,6 +258,9 @@ export async function confirmPaymentSucceeded(params: {
     const sessionId = regRows[0]?.sessionId;
     if (sessionId) {
       await publishSessionRegistrationsChanged(sessionId);
+    }
+    if (rentalSessionId) {
+      await applyServiceOrderEffects({ sessionIds: [rentalSessionId] });
     }
     await recordPaymentSuccess(payment, {
       path: `/cabinet/pay/${payment.registrationId}`,

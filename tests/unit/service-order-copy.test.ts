@@ -175,10 +175,10 @@ describe("historyRentalSuffix", () => {
       historyRentalSuffix({ status: "cancelled", amountCents: 60_000 }),
     ).toBe("");
     expect(historyRentalSuffix({ status: "active", amountCents: 60_000 })).toBe(
-      ` · велосипед клуба ${formatPriceRub(60_000)}`,
+      " · с инвентарём",
     );
     expect(
       historyRentalSuffix({ status: "refunded", amountCents: 60_000 }),
-    ).toBe(" · велосипед клуба — возврат");
+    ).toBe(" · с инвентарём — возврат");
   });
 });

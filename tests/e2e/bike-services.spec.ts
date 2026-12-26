@@ -14,7 +14,10 @@ import {
   seedStorageReminderState,
 } from "./helpers/bike-services";
 import { loginWithEmailOtp } from "./helpers/login";
-import { latestPaymentIdForServiceOrder } from "./helpers/payments";
+import {
+  latestPaymentIdForRegistration,
+  latestPaymentIdForServiceOrder,
+} from "./helpers/payments";
 
 function runId() {
   return `bike-${Date.now()}`;
@@ -121,9 +124,7 @@ test.describe("bike services", () => {
     await expect(page).toHaveURL(/\/cabinet#bike/);
   });
 
-  test("participant turns off rental offer and hides the feed button", async ({
-    page,
-  }) => {
+  test("feed card has no separate rental button", async ({ page }) => {
     const suffix = runId();
     await enableBikeTariffs();
     const { id, email } = await insertBikeParticipant(suffix);
@@ -131,61 +132,112 @@ test.describe("bike services", () => {
     await seedRegistrationForSession(id, sessionId);
     await loginWithEmailOtp(page, email, "/feed");
     await page.goto("/feed");
-
     const card = page.locator(".nl-card", { hasText: title });
-    const rentalButton = card.getByRole("button", {
-      name: /Аренда велосипеда/,
-    });
-    await expect(rentalButton).toBeVisible();
+    await expect(card).toBeVisible();
+    await expect(
+      card.getByRole("button", { name: /Аренда велосипеда/ }),
+    ).toHaveCount(0);
+    await page.goto("/cabinet");
+    await expect(
+      page.getByRole("button", { name: /Аренда велосипеда/ }),
+    ).toHaveCount(0);
+  });
+
+  test("participant turns off equipment offer and hides checkout choice", async ({
+    page,
+  }) => {
+    const suffix = runId();
+    await enableBikeTariffs();
+    const { id, email } = await insertBikeParticipant(suffix);
+    const { sessionId } = await seedRentalAnnouncement(suffix);
+    const registrationId = await seedRegistrationForSession(id, sessionId);
+    await loginWithEmailOtp(page, email, "/cabinet");
+    await page.goto(`/cabinet/pay/${registrationId}`);
+    const choice = page.getByTestId("checkout-equipment-choice");
+    await expect(choice).toBeVisible();
+    await expect(
+      choice.getByRole("radio", { name: /Обычная тренировка/ }),
+    ).toBeChecked();
+    await expect(page.getByTestId("checkout-amount")).toHaveText(
+      formatPriceRub(50_000),
+    );
+    await choice
+      .getByRole("radio", { name: /Тренировка с инвентарём/ })
+      .check();
+    await expect(page.getByTestId("checkout-amount")).toHaveText(
+      formatPriceRub(110_000),
+    );
 
     await page.goto("/cabinet");
     const offer = page.getByTestId("cabinet-bike-rental-offer");
-    await expect(offer).toContainText("включено");
-    await offer.getByRole("button", { name: "Не предлагать аренду" }).click();
+    await offer
+      .getByRole("button", { name: "Не предлагать инвентарь" })
+      .click();
     await expect(offer).toContainText("выключено", { timeout: 15_000 });
 
-    await page.goto("/feed");
-    await expect(card).toBeVisible();
-    await expect(rentalButton).not.toBeVisible();
-
-    await page.goto("/cabinet");
-    await offer.getByRole("button", { name: "Предлагать аренду" }).click();
-    await expect(offer).toContainText("включено", { timeout: 15_000 });
-
-    await page.goto("/feed");
-    await expect(rentalButton).toBeVisible();
+    await page.goto(`/cabinet/pay/${registrationId}`);
+    await expect(page.getByTestId("checkout-equipment-choice")).toHaveCount(0);
   });
 
-  test("registered participant rents a bike from the feed card", async ({
+  test("participant pays training with equipment in one payment", async ({
     page,
     request,
   }) => {
     const suffix = runId();
     await enableBikeTariffs();
-    const { id, email, name } = await insertBikeParticipant(suffix);
-    const { sessionId, title } = await seedRentalAnnouncement(suffix);
-    await seedRegistrationForSession(id, sessionId);
-    await loginWithEmailOtp(page, email, "/feed");
-    await page.goto("/feed");
-
-    const card = page.locator(".nl-card", { hasText: title });
-    await expect(
-      card.getByRole("button", { name: /Аренда велосипеда/ }),
-    ).toBeVisible();
-    await Promise.all([
-      page.waitForURL(/\/cabinet\/pay\/service\//, { timeout: 20_000 }),
-      card.getByRole("button", { name: /Аренда велосипеда/ }).click(),
-    ]);
-    const orderId = page.url().match(/\/cabinet\/pay\/service\/([^/?]+)/)?.[1];
+    const { id, email } = await insertBikeParticipant(suffix);
+    const { sessionId } = await seedRentalAnnouncement(suffix);
+    const registrationId = await seedRegistrationForSession(id, sessionId);
+    await loginWithEmailOtp(page, email, `/cabinet/pay/${registrationId}`);
+    await page
+      .getByTestId("checkout-equipment-choice")
+      .getByRole("radio", { name: /Тренировка с инвентарём/ })
+      .check();
+    const { applyTrainingCheckoutChoice } = await import(
+      "@/lib/payments/training-equipment-checkout"
+    );
+    const prepared = await applyTrainingCheckoutChoice({
+      registrationId,
+      userId: id,
+      withEquipment: true,
+    });
+    expect(prepared.ok).toBe(true);
     await mockPaymentSucceeded(
       request,
-      await latestPaymentIdForServiceOrder(orderId ?? ""),
+      await latestPaymentIdForRegistration(registrationId),
     );
     await page.goto("/cabinet");
+    await expect(page.getByText("с инвентарём").first()).toBeVisible();
+
+    const adminEmail = await insertBikeSuperAdmin(`${suffix}-eq`);
+    await loginWithEmailOtp(page, adminEmail, "/admin/bikes");
+    await page.goto("/admin/bikes");
+    await expect(page.getByText(`E2E Bike ${suffix}`).first()).toBeVisible();
+  });
+
+  test("ordinary training payment does not create an equipment order", async ({
+    page,
+    request,
+  }) => {
+    const suffix = runId();
+    await enableBikeTariffs();
+    const { id, email } = await insertBikeParticipant(suffix);
+    const { sessionId } = await seedRentalAnnouncement(suffix);
+    const registrationId = await seedRegistrationForSession(id, sessionId);
+    await loginWithEmailOtp(page, email, `/cabinet/pay/${registrationId}`);
     await expect(
-      page.getByText("Велосипед клуба оплачен").first(),
-    ).toBeVisible();
-    void name;
+      page
+        .getByTestId("checkout-equipment-choice")
+        .getByRole("radio", { name: /Обычная тренировка/ }),
+    ).toBeChecked();
+    await mockPaymentSucceeded(
+      request,
+      await latestPaymentIdForRegistration(registrationId),
+    );
+    await page.goto("/cabinet");
+    await expect(page.getByText("оплачено").first()).toBeVisible();
+    await expect(page.getByText("с инвентарём")).toHaveCount(0);
+    void id;
   });
 
   test("admin accepts cash storage on /admin/bikes", async ({ page }) => {

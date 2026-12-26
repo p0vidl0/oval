@@ -22,6 +22,7 @@ export type PaymentPurposeInput =
       kind: "training";
       registrationId: string;
       session: { id: string; title: string; startsAt: Date };
+      withEquipment?: boolean;
     }
   | {
       kind: "storage";
@@ -71,14 +72,17 @@ export function paymentPurposeForOrder(input: {
 
 export function paymentPurpose(input: PaymentPurposeInput): PaymentPurpose {
   if (input.kind === "training") {
-    const item = formatTbankTrainingItemName(
+    const base = formatTbankTrainingItemName(
       input.session.title,
       input.session.startsAt,
     );
+    const item = input.withEquipment ? `Тренировка с инвентарём ${base}` : base;
     return {
       title: item,
       receiptItemName: item,
-      description: `Оплата тренировки: ${item}`,
+      description: input.withEquipment
+        ? `Оплата тренировки с инвентарём: ${base}`
+        : `Оплата тренировки: ${base}`,
       returnPath: `/cabinet/pay/${input.registrationId}`,
       adminHref: `/admin/sessions/${input.session.id}`,
     };

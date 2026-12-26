@@ -12,6 +12,10 @@ import {
   isTbankPaymentProvider,
 } from "@/lib/payments/config";
 import { resetPaymentForRetry } from "@/lib/payments/reset-payment";
+import {
+  BUNDLED_EQUIPMENT_MESSAGE,
+  isEquipmentOrderBundledWithTrainingPayment,
+} from "@/lib/payments/training-equipment-checkout";
 
 type PaymentRow = typeof payments.$inferSelect;
 
@@ -217,6 +221,15 @@ export async function ensurePaymentForServiceOrder(
   }
   if (order.status !== "pending" || isPendingStorageLapsed(order, now)) {
     return { ok: false as const, error: "Заказ недоступен для оплаты" };
+  }
+  if (
+    order.kind === "rental" &&
+    (await isEquipmentOrderBundledWithTrainingPayment(order.id))
+  ) {
+    return {
+      ok: false as const,
+      error: BUNDLED_EQUIPMENT_MESSAGE,
+    };
   }
   if (order.currency !== "RUB" && isTbankPaymentProvider()) {
     return {

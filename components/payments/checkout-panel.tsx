@@ -22,6 +22,7 @@ type Props = {
   failureHint?: string;
   /** Текст до открытия формы банка. У тренировки — «место за вами». */
   lead?: string;
+  withEquipment?: boolean;
 };
 
 const DEFAULT_LEAD =
@@ -34,6 +35,7 @@ export function PaymentCheckoutPanel({
   paymentFailed,
   failureHint,
   lead = DEFAULT_LEAD,
+  withEquipment = false,
 }: Props) {
   const router = useRouter();
   const { isMiniApp } = useTelegramMiniApp();
@@ -94,6 +96,7 @@ export function PaymentCheckoutPanel({
       const formData = new FormData();
       if (subject.kind === "training") {
         formData.set("registration_id", subject.registrationId);
+        formData.set("with_equipment", withEquipment ? "1" : "0");
       } else {
         formData.set("service_order_id", subject.orderId);
       }

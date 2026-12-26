@@ -38,4 +38,23 @@ describe("rental capacity hold", () => {
       ),
     ).toBe(2);
   });
+
+  it("keeps a pending seat when it is held by a training payment", () => {
+    const expired = new Date(now.getTime() - RENTAL_HOLD_MS - 1);
+    const ctx = { paymentHeldOrderIds: new Set(["order-held"]) };
+    expect(
+      rentalSeatHeld(
+        { id: "order-held", status: "pending", createdAt: expired },
+        now,
+        ctx,
+      ),
+    ).toBe(true);
+    expect(
+      rentalSeatHeld(
+        { id: "other", status: "pending", createdAt: expired },
+        now,
+        ctx,
+      ),
+    ).toBe(false);
+  });
 });

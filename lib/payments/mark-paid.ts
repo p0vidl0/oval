@@ -16,6 +16,11 @@ import {
 } from "@/lib/payments/config";
 import { confirmPaymentSucceeded } from "@/lib/payments/confirm-payment";
 import { resetPaymentForRetry } from "@/lib/payments/reset-payment";
+import {
+  applyTrainingCheckoutChoice,
+  BUNDLED_EQUIPMENT_MESSAGE,
+  isEquipmentOrderLinkedToTrainingPayment,
+} from "@/lib/payments/training-equipment-checkout";
 
 /** Наличные или перевод тренеру — «Оплачено» в админке. */
 export type OnsitePaymentMethod = "cash" | "bank_transfer";
@@ -88,6 +93,21 @@ export async function markRegistrationPaid(params: {
     });
   }
 
+  if (params.source === "admin_onsite") {
+    const stripped = await applyTrainingCheckoutChoice({
+      registrationId: registration.id,
+      userId: registration.userId,
+      withEquipment: false,
+    });
+    if (!stripped.ok) {
+      return { ok: false as const, error: stripped.error };
+    }
+    payment = await getPaymentByRegistrationId(registration.id);
+    if (!payment) {
+      return { ok: false as const, error: "Не удалось создать платёж" };
+    }
+  }
+
   const result = await confirmPaymentSucceeded({
     paymentId: payment.id,
     provider: payment.provider,
@@ -124,6 +144,9 @@ export async function markServiceOrderPaid(params: {
   }
   if (order.status !== "pending") {
     return { ok: false as const, error: "Заказ недоступен для оплаты" };
+  }
+  if (await isEquipmentOrderLinkedToTrainingPayment(order.id)) {
+    return { ok: false as const, error: BUNDLED_EQUIPMENT_MESSAGE };
   }
   const ensured = await ensurePayment({
     kind: order.kind,

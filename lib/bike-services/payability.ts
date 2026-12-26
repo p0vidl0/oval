@@ -8,6 +8,7 @@ import type { db } from "@/lib/db/client";
 import { registrations, serviceOrders, serviceTariffs } from "@/lib/db/schema";
 import { isPendingStorageLapsed } from "@/lib/domain/service-order/pricing";
 import { countHeldRentalSeats } from "@/lib/domain/service-order/rental-capacity";
+import { loadRentalSeatHoldContextTx } from "@/lib/payments/training-equipment-checkout";
 
 export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -135,7 +136,11 @@ async function assertRentalPayable(
       ),
     );
   const others = open.filter((row) => row.id !== order.id);
-  const seatsAfterPay = countHeldRentalSeats(others, now) + 1;
+  const seatCtx = await loadRentalSeatHoldContextTx(
+    tx,
+    order.trainingSessionId,
+  );
+  const seatsAfterPay = countHeldRentalSeats(others, now, seatCtx) + 1;
   if (seatsAfterPay > tariff.rentalCapacity) {
     return { ok: false, error: "Велосипедов клуба не осталось" };
   }

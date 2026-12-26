@@ -23,7 +23,7 @@ Admin: раздел «Оплата» `/admin/payments` (или карточка 
 ## Т-Банк: checkout
 
 1. `ensurePaymentForRegistration` создаёт `payments` со статусом `pending` (`external_id` пустой до `Init`).
-2. Пользователь на `/cabinet/pay/[registrationId]` → **Оплатить** → `Init` с чеком (email или телефон).
+2. Пользователь на `/cabinet/pay/[registrationId]` выбирает обычную тренировку или тренировку с инвентарём (если предложение и тариф включены) → **Оплатить** → `Init` с чеком (email или телефон). Сумма и одна позиция чека пишутся в тот же платёж `kind = training`.
 3. Банк шлёт нотификацию; `CONFIRMED` закрывает запись через `confirmPaymentSucceeded`.
 4. Возврат в админке: `Cancel` в API с `Amount` и чеком позиции «Возврат: …» (как при оплате, через `buildTrainingRefundReceipt` / `buildServiceRefundReceipt`), затем запись `refunded` в БД.
 
@@ -76,7 +76,7 @@ Headers: `Authorization: Bearer $PAYMENT_WEBHOOK_SECRET` или `X-Payment-Webho
 
 Production-образ: доверие к **Russian Trusted CA** (Минцифры) для `securepay.tinkoff.ru` — см. [`.deploy/Dockerfile`](../.deploy/Dockerfile).
 
-Позиция в чеке и `Description` в Init берутся из `paymentPurpose`: для тренировки `дд.мм` (часовой пояс клуба, `Asia/Omsk`) + пробел + название; для услуг — «Хранение велосипеда, декабрь 2026» или «Аренда велосипеда 27.11 Ночная». `payments.kind` — `training` / `storage` / `rental`. У тренировки заполнен `registration_id`, у услуги — `service_order_id`. Один платёж на покупку.
+Позиция в чеке и `Description` в Init берутся из `paymentPurpose`: для тренировки `дд.мм` (часовой пояс клуба, `Asia/Omsk`) + пробел + название; с инвентарём — `Тренировка с инвентарём дд.мм Название`. Для услуг — «Хранение велосипеда, декабрь 2026» или «Аренда велосипеда 27.11 Ночная» (старые отдельные заказы). `payments.kind` — `training` / `storage` / `rental`. У тренировки заполнен `registration_id`, у услуги — `service_order_id`. Один платёж на покупку.
 
 Частичный возврат хранения: админ выбирает последний день, сервер считает сумму от оплаченной (`storageRefundAmount`). Т-Банк — `Cancel` с `Amount` и чеком на эту сумму; наличные и перевод — только запись в БД, деньги тренер возвращает сам. В заказе и платеже пишется `refunded_amount_cents`, `period_ends_at` сдвигается, статус заказа остаётся `active`. Повторный возврат недоступен. Если `Cancel` не прошёл, БД не меняется.
 

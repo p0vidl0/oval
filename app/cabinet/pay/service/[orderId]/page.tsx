@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
@@ -8,7 +8,7 @@ import { BackLink } from "@/components/nl/ui";
 import { PaymentCheckoutPanel } from "@/components/payments/checkout-panel";
 import { getServerSession } from "@/lib/auth/session";
 import { db } from "@/lib/db/client";
-import { user } from "@/lib/db/schema";
+import { registrations, serviceOrders, user } from "@/lib/db/schema";
 import { formatClubDayRange } from "@/lib/domain/service-order/copy";
 import { formatDateTimeRu, formatPriceRub } from "@/lib/format/datetime";
 import { ensurePaymentForServiceOrder } from "@/lib/payments/checkout";
@@ -21,6 +21,7 @@ import { paymentStatusLabel } from "@/lib/payments/status";
 import { syncTbankPaymentFromProvider } from "@/lib/payments/tbank/apply-bank-status";
 import { tbankFailureHint } from "@/lib/payments/tbank/failure-hint";
 import { isTbankProviderPaymentId } from "@/lib/payments/tbank/payment-id";
+import { BUNDLED_EQUIPMENT_MESSAGE } from "@/lib/payments/training-equipment-checkout";
 import { pageDocumentTitle } from "@/lib/site/public-origin";
 
 export const metadata: Metadata = {
@@ -39,7 +40,37 @@ export default async function ServiceCheckoutPage({ params }: Props) {
 
   const { orderId } = await params;
   const checkout = await ensurePaymentForServiceOrder(orderId, session.user.id);
-  if (!checkout.ok) notFound();
+  if (!checkout.ok) {
+    if (checkout.error === BUNDLED_EQUIPMENT_MESSAGE) {
+      const payHref = await bundledTrainingPayHref(orderId, session.user.id);
+      return (
+        <NlShell tab="cabinet">
+          <main className="nl-page" style={{ maxWidth: 520 }}>
+            <BackLink href="/cabinet">Кабинет</BackLink>
+            <h1
+              className="nl-display"
+              style={{ marginTop: "var(--space-4)", fontSize: 36 }}
+            >
+              Оплата услуги
+            </h1>
+            <p className="body-sm" style={{ marginTop: "var(--space-6)" }}>
+              {BUNDLED_EQUIPMENT_MESSAGE}.
+            </p>
+            {payHref ? (
+              <Link
+                href={payHref}
+                className="nl-button nl-button--block"
+                style={{ marginTop: "var(--space-4)" }}
+              >
+                К оплате тренировки
+              </Link>
+            ) : null}
+          </main>
+        </NlShell>
+      );
+    }
+    notFound();
+  }
   if (checkout.alreadyPaid || !checkout.payment) {
     redirect("/cabinet");
   }
@@ -66,7 +97,12 @@ export default async function ServiceCheckoutPage({ params }: Props) {
     orderId,
     session.user.id,
   );
-  if (!refreshed.ok) notFound();
+  if (!refreshed.ok) {
+    if (refreshed.error === BUNDLED_EQUIPMENT_MESSAGE) {
+      redirect("/cabinet");
+    }
+    notFound();
+  }
   if (refreshed.alreadyPaid || !refreshed.payment) {
     redirect("/cabinet");
   }
@@ -215,4 +251,25 @@ export default async function ServiceCheckoutPage({ params }: Props) {
       </main>
     </NlShell>
   );
+}
+
+async function bundledTrainingPayHref(orderId: string, userId: string) {
+  const rows = await db
+    .select({
+      sessionId: serviceOrders.trainingSessionId,
+      registrationId: registrations.id,
+    })
+    .from(serviceOrders)
+    .innerJoin(
+      registrations,
+      and(
+        eq(registrations.userId, serviceOrders.userId),
+        eq(registrations.trainingSessionId, serviceOrders.trainingSessionId),
+        eq(registrations.status, "active"),
+      ),
+    )
+    .where(and(eq(serviceOrders.id, orderId), eq(serviceOrders.userId, userId)))
+    .limit(1);
+  const registrationId = rows[0]?.registrationId;
+  return registrationId ? `/cabinet/pay/${registrationId}` : null;
 }

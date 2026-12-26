@@ -38,6 +38,11 @@ import { refundProviderPaymentIfNeeded } from "@/lib/payments/refund-with-provid
 import { buildServiceRefundReceipt } from "@/lib/payments/reverse-capture";
 import { buildTbankReceipt } from "@/lib/payments/tbank/receipt";
 import {
+  BUNDLED_EQUIPMENT_MESSAGE,
+  isEquipmentOrderLinkedToTrainingPayment,
+  loadRentalSeatHoldContextTx,
+} from "@/lib/payments/training-equipment-checkout";
+import {
   isRegistrationOpen,
   REGISTRATION_BLOCK_MESSAGES,
 } from "@/lib/training/registration-rules";
@@ -187,6 +192,9 @@ export async function cancelServiceOrder(params: {
       }
       return { ok: false as const, error: "Заказ уже закрыт" };
     }
+    if (await isEquipmentOrderLinkedToTrainingPayment(order.id)) {
+      return { ok: false as const, error: BUNDLED_EQUIPMENT_MESSAGE };
+    }
     await tx
       .update(serviceOrders)
       .set({
@@ -326,6 +334,9 @@ export async function refundServiceOrder(
   const view = describeServiceOrder({ order, viewer: "staff", now });
   if (!view.actions.refund) {
     return { ok: false, error: "Возврат недоступен" };
+  }
+  if (await isEquipmentOrderLinkedToTrainingPayment(order.id)) {
+    return { ok: false, error: BUNDLED_EQUIPMENT_MESSAGE };
   }
   if (params.mode === "partial" && order.kind !== "storage") {
     return { ok: false, error: "Частичный возврат только для хранения" };
@@ -647,6 +658,7 @@ async function prepareRental(
   if (tariff.rentalCapacity !== null) {
     const open = await tx
       .select({
+        id: serviceOrders.id,
         status: serviceOrders.status,
         createdAt: serviceOrders.createdAt,
       })
@@ -658,7 +670,8 @@ async function prepareRental(
           inArray(serviceOrders.status, ["pending", "active"]),
         ),
       );
-    const taken = countHeldRentalSeats(open, params.now);
+    const seatCtx = await loadRentalSeatHoldContextTx(tx, params.sessionId);
+    const taken = countHeldRentalSeats(open, params.now, seatCtx);
     if (taken >= tariff.rentalCapacity) {
       return { ok: false, error: "Велосипедов клуба не осталось" };
     }

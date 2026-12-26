@@ -33,7 +33,10 @@ type PrepareResult =
   | { kind: "busy" }
   | { kind: "unavailable"; error: string };
 
-async function prepareTbankCheckout(paymentId: string): Promise<PrepareResult> {
+async function prepareTbankCheckout(
+  paymentId: string,
+  checkoutSignature?: string,
+): Promise<PrepareResult> {
   return db.transaction(async (tx) => {
     const rows = await tx
       .select()
@@ -49,11 +52,20 @@ async function prepareTbankCheckout(paymentId: string): Promise<PrepareResult> {
       typeof meta.tbankPaymentUrl === "string"
         ? meta.tbankPaymentUrl
         : undefined;
+    const savedSignature =
+      typeof meta.tbankCheckoutSignature === "string"
+        ? meta.tbankCheckoutSignature
+        : undefined;
+    const signatureMatches =
+      !checkoutSignature ||
+      !savedSignature ||
+      checkoutSignature === savedSignature;
     if (
       payment.status === "pending" &&
       isTbankProviderPaymentId(payment.externalId) &&
       isReusableTbankCheckout(meta, savedUrl) &&
-      savedUrl
+      savedUrl &&
+      signatureMatches
     ) {
       return { kind: "reuse", paymentUrl: savedUrl };
     }
@@ -93,12 +105,16 @@ export async function startTbankCheckout(params: {
   purpose: PaymentPurpose;
   amountCents: number;
   receiptContact: ReceiptContact;
+  checkoutSignature?: string;
 }): Promise<StartTbankCheckoutResult> {
   if (!isTbankPaymentProvider() || !isTbankConfigured()) {
     return { ok: false, error: "Онлайн-оплата не настроена" };
   }
 
-  const prepared = await prepareTbankCheckout(params.paymentId);
+  const prepared = await prepareTbankCheckout(
+    params.paymentId,
+    params.checkoutSignature,
+  );
   if (prepared.kind === "unavailable") {
     return { ok: false, error: prepared.error };
   }
@@ -148,6 +164,9 @@ export async function startTbankCheckout(params: {
         tbankStatus: init.status,
         receiptEmail: params.receiptContact.email,
         receiptPhone: params.receiptContact.phone,
+        ...(params.checkoutSignature
+          ? { tbankCheckoutSignature: params.checkoutSignature }
+          : {}),
       }),
       updatedAt: new Date(),
     })

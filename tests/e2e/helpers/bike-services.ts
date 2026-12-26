@@ -85,13 +85,15 @@ export async function seedRegistrationForSession(
   userId: string,
   sessionId: string,
 ) {
+  const registrationId = crypto.randomUUID();
   await db.insert(registrations).values({
-    id: crypto.randomUUID(),
+    id: registrationId,
     userId,
     trainingSessionId: sessionId,
     status: "active",
     paymentState: "due",
   });
+  return registrationId;
 }
 
 /** Активное хранение — для плашки над лентой. */
